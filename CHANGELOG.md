@@ -6,10 +6,19 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- 2026-12-17: every `nubis` command that writes a LAS file rounded longitude and latitude
+  to 0.001 degrees, about 111 m, and dropped the CRS of any input. The output has the
+  scale, offset and CRS records of the input. `LasEncoding` and `write_las_encoded` do the
+  same from the library.
 - 2026-12-17: `ground_filter_pmf` and `nubis pmf` leave cars, shrubs and other low
   objects out of the ground. A point was compared with the threshold of the largest
   window only, so with the default settings everything under 2.9 m tall came out as
   ground. A point is now ground only if it is within the threshold of every window.
+
+### Removed
+
+- 2026-12-17: `morans_i`. Its z-score was close to 0 for any input, so clustered data never
+  came out as significant.
 
 ### Changed
 

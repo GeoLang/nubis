@@ -4,6 +4,14 @@ use std::io::{Read, Seek, SeekFrom};
 /// Size of the LAS 1.2 public header block.
 const HEADER_LEN: usize = 227;
 
+/// Size of the LAS 1.4 public header block.
+const HEADER_LEN_1_4: usize = 375;
+
+const VARIABLE_LENGTH_RECORD_HEADER_LEN: usize = 54;
+const PROJECTION_USER_ID: &[u8] = b"LASF_Projection";
+const WKT_CRS_RECORD_ID: u16 = 2112;
+const WKT_CRS_ENCODING_BIT: u16 = 1 << 4;
+
 /// LAS file header (version 1.2+).
 #[derive(Debug, Clone)]
 pub struct LasHeader {
@@ -25,6 +33,8 @@ pub struct LasHeader {
     pub max_y: f64,
     pub max_z: f64,
     pub offset_to_points: u32,
+    pub header_size: u16,
+    pub number_of_variable_length_records: u32,
 }
 
 impl LasHeader {
@@ -42,7 +52,10 @@ impl LasHeader {
 
         let version_major = buf[24];
         let version_minor = buf[25];
+        let header_size = u16::from_le_bytes([buf[94], buf[95]]);
         let offset_to_points = u32::from_le_bytes([buf[96], buf[97], buf[98], buf[99]]);
+        let number_of_variable_length_records =
+            u32::from_le_bytes([buf[100], buf[101], buf[102], buf[103]]);
         let point_format = buf[104];
         let point_record_length = u16::from_le_bytes([buf[105], buf[106]]);
         let number_of_points = u32::from_le_bytes([buf[107], buf[108], buf[109], buf[110]]);
@@ -79,6 +92,8 @@ impl LasHeader {
             max_y,
             max_z,
             offset_to_points,
+            header_size,
+            number_of_variable_length_records,
         })
     }
 }
@@ -139,59 +154,134 @@ pub fn read_las<R: Read + Seek>(reader: &mut R) -> Result<crate::PointCloud, Err
     Ok(crate::PointCloud::from_points(points))
 }
 
-/// Write a point cloud as a minimal LAS 1.2 file (format 0).
+/// How a LAS file stores coordinates: the scale and offset of its integers, and the
+/// records that name its CRS.
+#[derive(Debug, Clone)]
+pub struct LasEncoding {
+    scale: [f64; 3],
+    offset: [f64; 3],
+    crs_records: Vec<Vec<u8>>,
+}
+
+impl LasEncoding {
+    /// Read the encoding of a LAS file. A CRS in an extended record of a LAS 1.4 file is
+    /// not read.
+    pub fn read<R: Read + Seek>(reader: &mut R) -> Result<Self, Error> {
+        let header = LasHeader::read(reader)?;
+        reader.seek(SeekFrom::Start(header.header_size as u64))?;
+
+        let mut crs_records = Vec::new();
+        for _ in 0..header.number_of_variable_length_records {
+            let mut record = vec![0u8; VARIABLE_LENGTH_RECORD_HEADER_LEN];
+            reader.read_exact(&mut record)?;
+            let data_len = u16::from_le_bytes([record[20], record[21]]) as usize;
+            record.resize(VARIABLE_LENGTH_RECORD_HEADER_LEN + data_len, 0);
+            reader.read_exact(&mut record[VARIABLE_LENGTH_RECORD_HEADER_LEN..])?;
+            if record[2..].starts_with(PROJECTION_USER_ID) {
+                crs_records.push(record);
+            }
+        }
+
+        Ok(Self {
+            scale: [header.scale_x, header.scale_y, header.scale_z],
+            offset: [header.offset_x, header.offset_y, header.offset_z],
+            crs_records,
+        })
+    }
+
+    /// A 0.001 scale centred on the cloud, with no CRS.
+    pub fn with_millimetre_scale(cloud: &crate::PointCloud) -> Result<Self, Error> {
+        let (min, max) = cloud.bounds().ok_or(Error::EmptyCloud)?;
+        Ok(Self {
+            scale: [0.001; 3],
+            offset: [
+                (min.x + max.x) / 2.0,
+                (min.y + max.y) / 2.0,
+                (min.z + max.z) / 2.0,
+            ],
+            crs_records: Vec::new(),
+        })
+    }
+
+    fn has_wkt_crs(&self) -> bool {
+        self.crs_records
+            .iter()
+            .any(|record| u16::from_le_bytes([record[18], record[19]]) == WKT_CRS_RECORD_ID)
+    }
+}
+
+/// Write a point cloud as a minimal LAS 1.2 file (format 0) in metres or feet. The scale
+/// is 0.001 units, so write longitude and latitude with `write_las_encoded`.
 pub fn write_las<W: std::io::Write>(
     cloud: &crate::PointCloud,
     writer: &mut W,
 ) -> Result<(), Error> {
-    if cloud.is_empty() {
-        return Err(Error::EmptyCloud);
-    }
+    write_las_encoded(cloud, &LasEncoding::with_millimetre_scale(cloud)?, writer)
+}
 
+/// Write a point cloud as a LAS format 0 file with the scale, offset and CRS of
+/// `encoding`. The version is 1.2, or 1.4 when the CRS is WKT.
+pub fn write_las_encoded<W: std::io::Write>(
+    cloud: &crate::PointCloud,
+    encoding: &LasEncoding,
+    writer: &mut W,
+) -> Result<(), Error> {
     let (min, max) = cloud.bounds().ok_or(Error::EmptyCloud)?;
+    let [scale_x, scale_y, scale_z] = encoding.scale;
+    let [offset_x, offset_y, offset_z] = encoding.offset;
 
-    // Use scale that gives millimeter precision
-    let scale: f64 = 0.001;
-    let offset_x = (min.x + max.x) / 2.0;
-    let offset_y = (min.y + max.y) / 2.0;
-    let offset_z = (min.z + max.z) / 2.0;
-
-    // Coordinates are stored as i32 counts of `scale`, measured from the midpoint,
-    // so an extent past twice i32::MAX * scale cannot be represented at all.
-    let max_extent = i32::MAX as f64 * scale * 2.0;
-    for (axis, span) in [
-        ("x", max.x - min.x),
-        ("y", max.y - min.y),
-        ("z", max.z - min.z),
+    // Coordinates are stored as i32 counts of the scale, measured from the offset
+    for (axis, low, high, scale, offset) in [
+        ("x", min.x, max.x, scale_x, offset_x),
+        ("y", min.y, max.y, scale_y, offset_y),
+        ("z", min.z, max.z, scale_z, offset_z),
     ] {
-        if !span.is_finite() || span > max_extent {
+        let fits = |value: f64| {
+            let count = ((value - offset) / scale).round();
+            (i32::MIN as f64..=i32::MAX as f64).contains(&count)
+        };
+        if !fits(low) || !fits(high) {
             return Err(Error::InvalidParameter(format!(
-                "{axis} extent {span} exceeds the {max_extent} the LAS scale {scale} can represent"
+                "{axis} extent {low} to {high} does not fit the LAS scale {scale} and offset {offset}"
             )));
         }
     }
 
+    let has_wkt_crs = encoding.has_wkt_crs();
+    let (version_minor, header_len) = if has_wkt_crs {
+        (4, HEADER_LEN_1_4)
+    } else {
+        (2, HEADER_LEN)
+    };
     let point_format: u8 = 0;
     let point_record_length: u16 = 20;
-    let offset_to_points: u32 = HEADER_LEN as u32;
+    let crs_records_len: usize = encoding.crs_records.iter().map(Vec::len).sum();
+    let offset_to_points = (header_len + crs_records_len) as u32;
     let num_points = cloud.len() as u32;
 
     // Write header
-    let mut header = vec![0u8; HEADER_LEN];
+    let mut header = vec![0u8; header_len];
 
     // Signature
     header[0..4].copy_from_slice(b"LASF");
-    // Version 1.2
+    if has_wkt_crs {
+        header[6..8].copy_from_slice(&WKT_CRS_ENCODING_BIT.to_le_bytes());
+        // LAS 1.4 repeats the point count as 64 bits
+        header[247..255].copy_from_slice(&(cloud.len() as u64).to_le_bytes());
+    }
+    // Version
     header[24] = 1;
-    header[25] = 2;
+    header[25] = version_minor;
     // System identifier (32 bytes at offset 26)
     header[26..32].copy_from_slice(b"Nubis\0");
     // Generating software (32 bytes at offset 58)
     header[58..64].copy_from_slice(b"Nubis\0");
     // Header size, other readers reject the file when this is left at 0
-    header[94..96].copy_from_slice(&(HEADER_LEN as u16).to_le_bytes());
+    header[94..96].copy_from_slice(&(header_len as u16).to_le_bytes());
     // Offset to point data
     header[96..100].copy_from_slice(&offset_to_points.to_le_bytes());
+    // Number of variable length records
+    header[100..104].copy_from_slice(&(encoding.crs_records.len() as u32).to_le_bytes());
     // Point data format
     header[104] = point_format;
     // Point record length
@@ -200,9 +290,9 @@ pub fn write_las<W: std::io::Write>(
     header[107..111].copy_from_slice(&num_points.to_le_bytes());
 
     // Scale factors
-    header[131..139].copy_from_slice(&scale.to_le_bytes());
-    header[139..147].copy_from_slice(&scale.to_le_bytes());
-    header[147..155].copy_from_slice(&scale.to_le_bytes());
+    header[131..139].copy_from_slice(&scale_x.to_le_bytes());
+    header[139..147].copy_from_slice(&scale_y.to_le_bytes());
+    header[147..155].copy_from_slice(&scale_z.to_le_bytes());
     // Offsets
     header[155..163].copy_from_slice(&offset_x.to_le_bytes());
     header[163..171].copy_from_slice(&offset_y.to_le_bytes());
@@ -216,12 +306,15 @@ pub fn write_las<W: std::io::Write>(
     header[219..227].copy_from_slice(&min.z.to_le_bytes());
 
     writer.write_all(&header)?;
+    for record in &encoding.crs_records {
+        writer.write_all(record)?;
+    }
 
     // Write point records (format 0: 20 bytes each)
     for pt in cloud.points() {
-        let raw_x = ((pt.x - offset_x) / scale).round() as i32;
-        let raw_y = ((pt.y - offset_y) / scale).round() as i32;
-        let raw_z = ((pt.z - offset_z) / scale).round() as i32;
+        let raw_x = ((pt.x - offset_x) / scale_x).round() as i32;
+        let raw_y = ((pt.y - offset_y) / scale_y).round() as i32;
+        let raw_z = ((pt.z - offset_z) / scale_z).round() as i32;
 
         writer.write_all(&raw_x.to_le_bytes())?;
         writer.write_all(&raw_y.to_le_bytes())?;

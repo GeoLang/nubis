@@ -2,8 +2,7 @@
 //! and against the invariants kriging is supposed to hold.
 
 use nubis_core::{
-    Point3, PointCloud, VariogramModel, empirical_variogram, getis_ord_gi_star, morans_i,
-    ordinary_kriging,
+    Point3, PointCloud, VariogramModel, empirical_variogram, getis_ord_gi_star, ordinary_kriging,
 };
 
 fn cloud(points: Vec<Point3>) -> PointCloud {
@@ -328,48 +327,6 @@ fn kriging_respects_the_search_radius() {
 }
 
 // ── spatial statistics ────────────────────────────────────────────────────
-
-#[test]
-fn morans_i_separates_clustered_from_random() {
-    // two tight clusters, one high one low: strong positive autocorrelation
-    let mut clustered = Vec::new();
-    for i in 0..6 {
-        for j in 0..6 {
-            clustered.push(Point3::new(i as f64 * 0.1, j as f64 * 0.1, 100.0));
-        }
-    }
-    for i in 0..6 {
-        for j in 0..6 {
-            clustered.push(Point3::new(10.0 + i as f64 * 0.1, j as f64 * 0.1, 1.0));
-        }
-    }
-    let (clustered_i, expected, _) = morans_i(&cloud(clustered), 1.0);
-    assert!(
-        clustered_i > expected,
-        "clustered data should exceed the expected value"
-    );
-
-    // alternating high/low on a lattice: negative autocorrelation
-    let mut checker = Vec::new();
-    for i in 0..8 {
-        for j in 0..8 {
-            let z = if (i + j) % 2 == 0 { 100.0 } else { 1.0 };
-            checker.push(Point3::new(i as f64, j as f64, z));
-        }
-    }
-    let (checker_i, checker_expected, _) = morans_i(&cloud(checker), 1.0);
-    assert!(
-        checker_i < checker_expected,
-        "a checkerboard should be dispersed, got {checker_i} vs {checker_expected}"
-    );
-}
-
-#[test]
-fn morans_i_of_a_constant_field_is_undefined_not_a_crash() {
-    let points: Vec<Point3> = (0..10).map(|i| Point3::new(i as f64, 0.0, 5.0)).collect();
-    let (i, e, z) = morans_i(&cloud(points), 2.0);
-    assert_eq!((i, e, z), (0.0, 0.0, 0.0), "zero variance has no statistic");
-}
 
 #[test]
 fn getis_ord_scores_hot_and_cold_clusters_with_opposite_signs() {

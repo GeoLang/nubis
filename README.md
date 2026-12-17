@@ -9,7 +9,7 @@ Point cloud processing engine for the GeoLang GIS stack.
 
 ## Features
 
-- **LAS I/O**: `read_las` reads point record formats 0 to 3 from any seekable reader, keeping XYZ, intensity and classification. GPS time and RGB are skipped. `write_las` writes LAS 1.2 format 0 to any writer
+- **LAS I/O**: `read_las` reads point record formats 0 to 3 from any seekable reader, keeping XYZ, intensity and classification. GPS time and RGB are skipped. `write_las` writes LAS 1.2 format 0 to any writer at a 0.001 scale with no CRS. `write_las_encoded` takes the scale, offset and CRS records of another file, read with `LasEncoding::read`
 - **Point cloud types**: `Point3`, `PointCloud` with classification, intensity, and statistics
 - **Classification**: ASPRS codes as `Classification`, 13 named (ground, vegetation, building, water and others) and the rest carried as `Other(code)`
 - **Ground filtering**: `ground_filter_simple` takes a single-pass minimum-Z per grid cell plus a height threshold, with no opening, no window progression, no slope term and no iteration. `ground_filter_pmf` is the progressive morphological filter (Zhang et al. 2003), opening that surface with windows that grow until buildings and vegetation drop out
@@ -18,14 +18,14 @@ Point cloud processing engine for the GeoLang GIS stack.
 - **Normal estimation**: `estimate_normals` fits a plane to each point's k nearest neighbours, found by brute-force search
 - **Statistical outlier removal**: `statistical_outlier_removal` drops points whose mean distance to their k nearest neighbours is more than a multiple of the standard deviation above the average, also by brute-force search
 - **Spatial indexing**: `Octree` with radius queries, a configurable leaf size and subdivision capped at depth 20
-- **Geostatistics**: empirical variograms, spherical, exponential and gaussian models (only the spherical one has a fitter, `VariogramModel::fit_spherical`), ordinary kriging onto a grid, Moran's I and Getis-Ord Gi* scores
+- **Geostatistics**: empirical variograms, spherical, exponential and gaussian models (only the spherical one has a fitter, `VariogramModel::fit_spherical`), ordinary kriging onto a grid, Getis-Ord Gi* scores
 
 ## Usage
 
 ```rust
 use nubis_core::{
-    Octree, estimate_normals, ground_filter_simple, idw_interpolation, read_las,
-    statistical_outlier_removal, write_las,
+    LasEncoding, Octree, estimate_normals, ground_filter_simple, idw_interpolation, read_las,
+    statistical_outlier_removal, write_las_encoded,
 };
 
 // Read a LAS file
@@ -48,9 +48,10 @@ let cleaned = statistical_outlier_removal(&cloud, 20, 2.0);
 let tree = Octree::build(cloud.points(), 64);
 let nearby = tree.query_radius(cloud.points(), &cloud.points()[0], 5.0);
 
-// Write LAS 1.2
+// Write LAS with the scale, offset and CRS of the input
+let encoding = LasEncoding::read(&mut std::fs::File::open("scan.las").unwrap()).unwrap();
 let mut out = std::fs::File::create("clean.las").unwrap();
-write_las(&cleaned, &mut out).unwrap();
+write_las_encoded(&cleaned, &encoding, &mut out).unwrap();
 ```
 
 ## CLI
@@ -58,7 +59,8 @@ write_las(&cleaned, &mut out).unwrap();
 `cargo install --path crates/nubis-cli` builds the `nubis` binary. Tagged releases
 attach it for Linux and macOS on x86_64 and aarch64.
 
-`nubis` reads LAS point formats 0-3 and writes LAS 1.2 format 0. Gridded output is an
+`nubis` reads LAS point formats 0-3 and writes LAS 1.2 format 0, or LAS 1.4 format 0 when
+the input names its CRS as WKT. The output has the scale, offset and CRS of the input. Gridded output is an
 Esri ASCII grid (`.asc`) with values on the grid nodes (`xllcenter`/`yllcenter`) and
 `-9999` as nodata.
 
@@ -112,8 +114,9 @@ Limits worth knowing:
 - `--keep` takes a name only for the 13 classes `Classification` has variants for. Any other
   code is selected by its bare number, 0 to 31, and round trips through read and write with
   its value intact.
-- Writing uses a 1 mm scale, so a cloud spanning more than about 4295 km on any axis is
-  rejected rather than written with saturated coordinates.
+- `write_las` and `nubis demo` use a 0.001 scale, so a cloud spanning more than about
+  4295 km on any axis is rejected rather than written with saturated coordinates.
+- A CRS stored in an extended variable length record of a LAS 1.4 file is not copied.
 
 ## License
 

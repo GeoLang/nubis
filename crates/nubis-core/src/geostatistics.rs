@@ -3,7 +3,6 @@
 //! Implements:
 //! - Variogram modeling (empirical variogram, spherical/exponential/gaussian models)
 //! - Ordinary kriging interpolation
-//! - Moran's I spatial autocorrelation
 //! - Getis-Ord Gi* hot spot analysis
 
 use crate::cloud::{Point3, PointCloud};
@@ -224,70 +223,6 @@ pub fn ordinary_kriging(
     }
 }
 
-/// Moran's I spatial autocorrelation statistic.
-///
-/// Returns (I, E\[I\], z-score) where:
-/// - I > E\[I\] indicates positive spatial autocorrelation (clustering)
-/// - I < E\[I\] indicates negative spatial autocorrelation (dispersion)
-/// - |z-score| > 1.96 is statistically significant at 95% confidence
-pub fn morans_i(cloud: &PointCloud, bandwidth: f64) -> (f64, f64, f64) {
-    let points = cloud.points();
-    let n = points.len();
-
-    if n < 3 {
-        return (0.0, 0.0, 0.0);
-    }
-
-    let mean_z: f64 = points.iter().map(|p| p.z).sum::<f64>() / n as f64;
-
-    let mut w_sum = 0.0;
-    let mut numerator = 0.0;
-    let mut denominator = 0.0;
-
-    for i in 0..n {
-        let zi = points[i].z - mean_z;
-        denominator += zi * zi;
-
-        for j in 0..n {
-            if i == j {
-                continue;
-            }
-            let dist = points[i].distance_2d(&points[j]);
-            let w = if dist <= bandwidth { 1.0 } else { 0.0 };
-            w_sum += w;
-            numerator += w * zi * (points[j].z - mean_z);
-        }
-    }
-
-    if denominator == 0.0 || w_sum == 0.0 {
-        return (0.0, 0.0, 0.0);
-    }
-
-    let i_stat = (n as f64 / w_sum) * (numerator / denominator);
-    let expected = -1.0 / (n as f64 - 1.0);
-
-    // Variance under normality assumption
-    let s2 = points.iter().map(|p| (p.z - mean_z).powi(2)).sum::<f64>() / n as f64;
-    let variance = if s2 > 0.0 {
-        // Simplified variance formula
-        let n_f = n as f64;
-        (n_f * ((n_f * n_f - 3.0 * n_f + 3.0) * w_sum.powi(2)) - n_f * w_sum.powi(2)
-            + 3.0 * w_sum.powi(2))
-            / ((n_f - 1.0) * (n_f + 1.0) * w_sum.powi(2))
-            - expected.powi(2)
-    } else {
-        1.0
-    };
-
-    let z_score = if variance > 0.0 {
-        (i_stat - expected) / variance.sqrt()
-    } else {
-        0.0
-    };
-
-    (i_stat, expected, z_score)
-}
-
 /// Getis-Ord Gi* hot spot statistic for each point.
 ///
 /// Returns a vector of z-scores, one per point.
@@ -494,37 +429,6 @@ mod tests {
         // At least some cells should be interpolated
         let valid_count = grid.data.iter().filter(|v| !v.is_nan()).count();
         assert!(valid_count > 0);
-    }
-
-    #[test]
-    fn morans_i_clustered_data() {
-        // Create spatially clustered high values
-        let mut points = Vec::new();
-        // Cluster of high values
-        for i in 0..5 {
-            for j in 0..5 {
-                points.push(Point3::new(i as f64 * 0.1, j as f64 * 0.1, 100.0));
-            }
-        }
-        // Cluster of low values
-        for i in 0..5 {
-            for j in 0..5 {
-                points.push(Point3::new(5.0 + i as f64 * 0.1, 5.0 + j as f64 * 0.1, 1.0));
-            }
-        }
-        let cloud = PointCloud::from_points(points);
-        let (i_stat, expected, _z_score) = morans_i(&cloud, 1.0);
-        // Positive spatial autocorrelation expected
-        assert!(i_stat > expected);
-    }
-
-    #[test]
-    fn morans_i_empty_cloud() {
-        let cloud = PointCloud::new();
-        let (i, e, z) = morans_i(&cloud, 1.0);
-        assert_eq!(i, 0.0);
-        assert_eq!(e, 0.0);
-        assert_eq!(z, 0.0);
     }
 
     #[test]

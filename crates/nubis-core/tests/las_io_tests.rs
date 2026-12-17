@@ -3,7 +3,10 @@
 //! The reader claims point formats 0-3 but `write_las` only ever emits format 0,
 //! so the fixtures here are assembled byte by byte to cover the other formats.
 
-use nubis_core::{Classification, LasHeader, Point3, PointCloud, read_las, write_las};
+use nubis_core::{
+    Classification, LasEncoding, LasHeader, Point3, PointCloud, read_las, write_las,
+    write_las_encoded,
+};
 use std::io::Cursor;
 
 const HEADER_LEN: usize = 227;
@@ -339,6 +342,118 @@ fn refuses_to_write_an_empty_cloud() {
     let mut buf = Vec::new();
     assert!(write_las(&PointCloud::new(), &mut buf).is_err());
     assert!(buf.is_empty(), "nothing should reach the writer");
+}
+
+fn with_record(mut las: Vec<u8>, user_id: &[u8], record_id: u16, data: &[u8]) -> Vec<u8> {
+    let mut record = vec![0u8; 54];
+    record[2..2 + user_id.len()].copy_from_slice(user_id);
+    record[18..20].copy_from_slice(&record_id.to_le_bytes());
+    record[20..22].copy_from_slice(&(data.len() as u16).to_le_bytes());
+    record.extend_from_slice(data);
+
+    let points_at = u32::from_le_bytes(las[96..100].try_into().unwrap());
+    let count = u32::from_le_bytes(las[100..104].try_into().unwrap());
+    las[96..100].copy_from_slice(&(points_at + record.len() as u32).to_le_bytes());
+    las[100..104].copy_from_slice(&(count + 1).to_le_bytes());
+    let points = las.split_off(points_at as usize);
+    las.extend(record);
+    las.extend(points);
+    las
+}
+
+fn rewrite(source: &[u8]) -> Vec<u8> {
+    let cloud = read_las(&mut Cursor::new(source)).unwrap();
+    let encoding = LasEncoding::read(&mut Cursor::new(source)).unwrap();
+    let mut written = Vec::new();
+    write_las_encoded(&cloud, &encoding, &mut written).unwrap();
+    written
+}
+
+fn raw_coordinates(las: &[u8]) -> Vec<[i32; 3]> {
+    let points_at = u32::from_le_bytes(las[96..100].try_into().unwrap()) as usize;
+    let field =
+        |record: &[u8], at: usize| i32::from_le_bytes(record[at..at + 4].try_into().unwrap());
+    las[points_at..]
+        .chunks_exact(20)
+        .map(|record| [field(record, 0), field(record, 4), field(record, 8)])
+        .collect()
+}
+
+#[test]
+fn a_lon_lat_file_keeps_its_coordinates_and_crs_when_rewritten() {
+    // ten metres apart at 8.5 E 47.3 N, in the 1e-7 degree scale lidar tools write
+    let points = [
+        raw(85_000_000, 473_000_000, 4_000_000, 2),
+        raw(85_001_325, 473_000_899, 4_000_100, 2),
+    ];
+    let geo_keys = [1u16, 1, 0, 1, 2048, 0, 1, 4326]
+        .map(u16::to_le_bytes)
+        .concat();
+    let source = with_record(
+        with_record(
+            las_bytes(0, 1e-7, 0.0, &points),
+            b"OtherVendor",
+            34735,
+            &[9; 4],
+        ),
+        b"LASF_Projection",
+        34735,
+        &geo_keys,
+    );
+
+    let written = rewrite(&source);
+
+    assert_eq!(
+        raw_coordinates(&written),
+        vec![
+            [85_000_000, 473_000_000, 4_000_000],
+            [85_001_325, 473_000_899, 4_000_100]
+        ]
+    );
+    let header = LasHeader::read(&mut Cursor::new(&written)).unwrap();
+    assert_eq!((header.scale_x, header.offset_x), (1e-7, 0.0));
+    assert_eq!(header.version_minor, 2);
+    assert_eq!(header.number_of_variable_length_records, 1);
+    let record = &written[HEADER_LEN..header.offset_to_points as usize];
+    assert!(record[2..].starts_with(b"LASF_Projection"));
+    assert_eq!(record[54..], geo_keys);
+}
+
+#[test]
+fn a_wkt_crs_is_rewritten_as_las_1_4() {
+    let wkt = b"GEOGCRS[\"WGS 84\"]\0";
+    let source = with_record(
+        las_bytes(0, 1e-7, 0.0, &[raw(85_000_000, 473_000_000, 0, 2)]),
+        b"LASF_Projection",
+        2112,
+        wkt,
+    );
+
+    let written = rewrite(&source);
+
+    let header = LasHeader::read(&mut Cursor::new(&written)).unwrap();
+    assert_eq!(header.version_minor, 4);
+    assert_eq!(header.header_size, 375);
+    assert_eq!(
+        written[6] & 0x10,
+        0x10,
+        "the global encoding names a wkt crs"
+    );
+    assert_eq!(u64::from_le_bytes(written[247..255].try_into().unwrap()), 1);
+    assert_eq!(written[375 + 54..header.offset_to_points as usize], wkt[..]);
+    assert_eq!(
+        raw_coordinates(&written),
+        vec![[85_000_000, 473_000_000, 0]]
+    );
+}
+
+#[test]
+fn a_point_outside_the_source_encoding_is_refused() {
+    let source = las_bytes(0, 1e-7, 0.0, &[raw(0, 0, 0, 2)]);
+    let encoding = LasEncoding::read(&mut Cursor::new(source)).unwrap();
+    let far = PointCloud::from_points(vec![Point3::new(500_000.0, 0.0, 0.0)]);
+    let error = write_las_encoded(&far, &encoding, &mut Vec::new()).unwrap_err();
+    assert!(error.to_string().contains("x extent"), "{error}");
 }
 
 // ── round trips ───────────────────────────────────────────────────────────

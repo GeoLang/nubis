@@ -1,8 +1,9 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use nubis_core::{
-    Classification, CloudStats, LasHeader, PmfParams, Point3, PointCloud, VariogramModel,
-    empirical_variogram, ground_filter_pmf, ground_filter_simple, idw_interpolation,
-    ordinary_kriging, read_las, statistical_outlier_removal, thin_random, thin_voxel, write_las,
+    Classification, CloudStats, LasEncoding, LasHeader, PmfParams, Point3, PointCloud,
+    VariogramModel, empirical_variogram, ground_filter_pmf, ground_filter_simple,
+    idw_interpolation, ordinary_kriging, read_las, statistical_outlier_removal, thin_random,
+    thin_voxel, write_las_encoded,
 };
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -335,22 +336,22 @@ fn info(input: &Path) -> Result<()> {
 fn ground_classify(input: &Path, output: &Path, cell_size: f64, threshold: f64) -> Result<()> {
     let mut cloud = load_cloud(input)?;
     ground_filter_simple(&mut cloud, cell_size, threshold);
-    write_ground(&cloud, output)
+    write_ground(&cloud, input, output)
 }
 
 fn pmf(input: &Path, output: &Path, params: &PmfParams) -> Result<()> {
     let mut cloud = load_cloud(input)?;
     ground_filter_pmf(&mut cloud, params);
-    write_ground(&cloud, output)
+    write_ground(&cloud, input, output)
 }
 
-fn write_ground(cloud: &PointCloud, output: &Path) -> Result<()> {
+fn write_ground(cloud: &PointCloud, input: &Path, output: &Path) -> Result<()> {
     let ground = cloud
         .points()
         .iter()
         .filter(|p| p.classification == Classification::Ground)
         .count();
-    save_cloud(cloud, output)?;
+    save_cloud_encoded_as(input, cloud, output)?;
 
     println!(
         "Ground: {ground}/{} points ({:.1}%)",
@@ -376,7 +377,7 @@ fn thin(
         ),
         ThinMethod::Random => (thin_random(&cloud, fraction), format!("random {fraction}")),
     };
-    save_cloud(&thinned, output)?;
+    save_cloud_encoded_as(input, &thinned, output)?;
 
     println!(
         "Thinned {} -> {} points ({label}, {:.1}% kept)",
@@ -399,7 +400,7 @@ fn filter_class(input: &Path, output: &Path, keep: &[Classification]) -> Result<
         .collect();
     let filtered = PointCloud::from_points(kept);
     let count = filtered.len();
-    save_cloud(&filtered, output)?;
+    save_cloud_encoded_as(input, &filtered, output)?;
 
     println!(
         "Kept {count}/{} points ({:.1}%)",
@@ -419,7 +420,7 @@ fn outlier_removal(
     let cloud = load_cloud(input)?;
     let cleaned = statistical_outlier_removal(&cloud, neighbours, std_multiplier);
     let removed = cloud.len() - cleaned.len();
-    save_cloud(&cleaned, output)?;
+    save_cloud_encoded_as(input, &cleaned, output)?;
 
     println!(
         "Removed {removed}/{} points, {} kept",
@@ -506,7 +507,7 @@ fn variogram(input: &Path, bins: usize, max_lag: Option<f64>) -> Result<()> {
 
 fn demo(output: &Path, count: usize) -> Result<()> {
     let cloud = synthetic_cloud(count);
-    save_cloud(&cloud, output)?;
+    save_cloud(&cloud, &LasEncoding::with_millimetre_scale(&cloud)?, output)?;
     println!(
         "Wrote {} synthetic points to {}",
         cloud.len(),
@@ -578,13 +579,18 @@ fn load_cloud(path: &Path) -> Result<PointCloud> {
     read_las(&mut reader).map_err(|e| context(path, e).into())
 }
 
-fn save_cloud(cloud: &PointCloud, path: &Path) -> Result<()> {
+fn save_cloud_encoded_as(source: &Path, cloud: &PointCloud, path: &Path) -> Result<()> {
+    let encoding = LasEncoding::read(&mut open(source)?).map_err(|e| context(source, e))?;
+    save_cloud(cloud, &encoding, path)
+}
+
+fn save_cloud(cloud: &PointCloud, encoding: &LasEncoding, path: &Path) -> Result<()> {
     // checked before create so a failed run cannot leave an empty file behind
     if cloud.is_empty() {
         return Err(context(path, "nothing left to write, the result is empty").into());
     }
     let mut writer = create(path)?;
-    write_las(cloud, &mut writer).map_err(|e| context(path, e))?;
+    write_las_encoded(cloud, encoding, &mut writer).map_err(|e| context(path, e))?;
     writer.flush().map_err(|e| context(path, e))?;
     Ok(())
 }

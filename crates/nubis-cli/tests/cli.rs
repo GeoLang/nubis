@@ -910,3 +910,56 @@ fn kriging_without_search_radius_fails() {
     assert!(err.contains("--search-radius"), "{err}");
     assert!(!output.exists(), "no grid should be written on failure");
 }
+
+#[test]
+fn thin_keeps_the_coordinates_and_crs_of_a_lon_lat_file() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("lonlat.las");
+    let output = dir.path().join("thin.las");
+
+    let coordinates = [(85_000_000i32, 473_000_000i32), (85_001_325, 473_000_899)];
+    let mut record = vec![0u8; 54];
+    record[2..17].copy_from_slice(b"LASF_Projection");
+    record[18..20].copy_from_slice(&34735u16.to_le_bytes());
+    record[20..22].copy_from_slice(&8u16.to_le_bytes());
+    record.extend_from_slice(&[1, 0, 1, 0, 0, 0, 0, 0]);
+    let mut las = vec![0u8; 227];
+    las[0..4].copy_from_slice(b"LASF");
+    las[24..26].copy_from_slice(&[1, 2]);
+    las[94..96].copy_from_slice(&227u16.to_le_bytes());
+    las[96..100].copy_from_slice(&(227 + record.len() as u32).to_le_bytes());
+    las[100..104].copy_from_slice(&1u32.to_le_bytes());
+    las[105..107].copy_from_slice(&20u16.to_le_bytes());
+    las[107..111].copy_from_slice(&(coordinates.len() as u32).to_le_bytes());
+    for at in [131, 139, 147] {
+        las[at..at + 8].copy_from_slice(&1e-7f64.to_le_bytes());
+    }
+    las.extend_from_slice(&record);
+    for (x, y) in coordinates {
+        las.extend_from_slice(&x.to_le_bytes());
+        las.extend_from_slice(&y.to_le_bytes());
+        las.extend_from_slice(&[0; 12]);
+    }
+    std::fs::write(&input, &las).unwrap();
+
+    run_ok(&[
+        "thin",
+        "--input",
+        s(&input),
+        "--output",
+        s(&output),
+        "--method",
+        "random",
+        "--fraction",
+        "1.0",
+    ]);
+
+    let thinned = load(&output);
+    assert_eq!(thinned.len(), 2);
+    for (point, (x, y)) in thinned.points().iter().zip(coordinates) {
+        assert!((point.x - f64::from(x) * 1e-7).abs() < 1e-9, "{}", point.x);
+        assert!((point.y - f64::from(y) * 1e-7).abs() < 1e-9, "{}", point.y);
+    }
+    let written = std::fs::read(&output).unwrap();
+    assert_eq!(written[227..227 + record.len()], record[..]);
+}
