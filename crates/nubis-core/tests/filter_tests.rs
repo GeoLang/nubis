@@ -378,6 +378,35 @@ fn pmf_separates_the_building_and_the_tree_from_the_flat_ground() {
 }
 
 #[test]
+fn pmf_leaves_a_car_out_of_the_ground() {
+    let car_height = 1.5;
+    let mut points = Vec::new();
+    for y in 0..60 {
+        for x in 0..60 {
+            let is_car = (20..24).contains(&x) && (30..32).contains(&y);
+            let z = if is_car { car_height } else { 0.0 };
+            points.push(Point3::new(x as f64, y as f64, z));
+        }
+    }
+    let car_edge_over_a_ground_return = Point3::new(24.0, 30.0, car_height);
+    points.push(car_edge_over_a_ground_return);
+    let mut cloud = PointCloud::from_points(points);
+    ground_filter_pmf(&mut cloud, &PmfParams::default());
+
+    for point in cloud.points() {
+        assert_eq!(
+            point.classification == Classification::Ground,
+            point.z == 0.0,
+            "point at ({}, {}, {}) came out {:?}",
+            point.x,
+            point.y,
+            point.z,
+            point.classification
+        );
+    }
+}
+
+#[test]
 fn pmf_keeps_a_slope_gentler_than_the_slope_parameter() {
     let mut points = Vec::new();
     for y in 0..60 {

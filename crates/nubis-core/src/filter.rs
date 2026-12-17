@@ -69,9 +69,9 @@ impl Default for PmfParams {
 /// Builds a minimum-Z surface over the cloud, then opens it with windows that grow
 /// until `max_window_size`. Each window removes whatever rises above the opened
 /// surface by more than the elevation threshold for that window, so small objects go
-/// first and buildings go once a window is wider than they are. Points still close to
-/// the surface at the end become [`Classification::Ground`], everything else keeps the
-/// classification it came in with.
+/// first and buildings go once a window is wider than they are. Points no window removes
+/// become [`Classification::Ground`], everything else keeps the classification it came in
+/// with.
 pub fn ground_filter_pmf(cloud: &mut PointCloud, params: &PmfParams) {
     if cloud.is_empty() || params.cell_size <= 0.0 {
         return;
@@ -92,6 +92,11 @@ pub fn ground_filter_pmf(cloud: &mut PointCloud, params: &PmfParams) {
         });
     }
 
+    let mut highest_ground: Vec<Option<f64>> = surface
+        .iter()
+        .map(|height| height.map(|height| height + params.initial_distance))
+        .collect();
+
     let mut threshold = params.initial_distance;
     let mut previous_window_size = 0;
     let mut exponent = FIRST_WINDOW_EXPONENT;
@@ -108,10 +113,15 @@ pub fn ground_filter_pmf(cloud: &mut PointCloud, params: &PmfParams) {
         }
 
         let opened = morphological_opening(&surface, columns, rows, window_size);
-        for (cell, opened_height) in surface.iter_mut().zip(&opened) {
-            let (Some(height), Some(opened_height)) = (*cell, *opened_height) else {
+        for ((cell, highest), opened_height) in
+            surface.iter_mut().zip(&mut highest_ground).zip(&opened)
+        {
+            let (Some(height), Some(previous_highest), Some(opened_height)) =
+                (*cell, *highest, *opened_height)
+            else {
                 continue;
             };
+            *highest = Some(previous_highest.min(opened_height + threshold));
             if height - opened_height > threshold {
                 *cell = Some(opened_height);
             }
@@ -125,10 +135,10 @@ pub fn ground_filter_pmf(cloud: &mut PointCloud, params: &PmfParams) {
         let Some(index) = cell_index(point, &min, params.cell_size, columns, rows) else {
             continue;
         };
-        let Some(height) = surface[index] else {
+        let Some(highest) = highest_ground[index] else {
             continue;
         };
-        if point.z - height <= threshold {
+        if point.z <= highest {
             point.classification = Classification::Ground;
         }
     }

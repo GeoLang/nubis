@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- 2026-12-17: `ground_filter_pmf` and `nubis pmf` leave cars, shrubs and other low
+  objects out of the ground. A point was compared with the threshold of the largest
+  window only, so with the default settings everything under 2.9 m tall came out as
+  ground. A point is now ground only if it is within the threshold of every window.
+
 ### Changed
 
 - 2026-11-04: CI and the release workflow call the reusable workflows in
