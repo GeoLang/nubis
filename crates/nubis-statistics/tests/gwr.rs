@@ -413,6 +413,36 @@ fn a_feature_with_a_missing_value_is_left_out() {
     assert_close(predicted + residual, georgia.values("PctBach")[6], 1e-9);
 }
 
+#[cfg(feature = "parallel")]
+#[test]
+fn the_number_of_threads_changes_no_bit() {
+    let georgia = Georgia::read();
+    let run_with = |threads, setting| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| fit(georgia_request(&georgia, setting)))
+    };
+    let search = || Setting {
+        kernel: KernelShape::Gaussian,
+        kind: BandwidthKind::Fixed,
+        bandwidth: BandwidthChoice::Search(BandwidthCriterion::Aicc),
+    };
+    // serde_json prints a different text for every different f64
+    let text = |threads| serde_json::to_string(&run_with(threads, search()).unwrap()).unwrap();
+    assert_eq!(text(8), text(1));
+
+    let singular = || Setting {
+        bandwidth: BandwidthChoice::Given(4.0),
+        ..PUBLISHED
+    };
+    assert_eq!(
+        run_with(8, singular()).unwrap_err(),
+        Error::SingularLocalFit { feature: 1 }
+    );
+}
+
 #[test]
 fn bandwidths_that_cannot_be_fitted_are_errors() {
     let georgia = Georgia::read();

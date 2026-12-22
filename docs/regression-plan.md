@@ -284,7 +284,8 @@ dependencies stay out of it.
   symmetric eigenvalues, and `statrs` for the t, F, chi-squared and normal
   distributions with `default-features = false, features = ["std"]`. nalgebra
   0.35.0 is Apache-2.0 and statrs 0.19.1 is MIT, both allowed by `deny.toml`,
-  and both need Rust 1.89. `rayon` under a `parallel` feature comes with GWR.
+  and both need Rust 1.89. `rayon` 1.12 is behind the
+  `parallel` feature, which the route turns on and wasm does not.
 - Modules: `table.rs` (columns, categories, missing rows), `neighbours.rs`
   (distances and neighbours), `design.rs` (the design matrix and its QR),
   `ols.rs`, `autocorrelation.rs`, `error.rs`, and `gwr.rs` and `bandwidth.rs` with GWR.
@@ -447,7 +448,7 @@ significant, and its sign and size there.
 
 Phase 3, OLS and GWR from the chat, on up to 20,000 features.
 
-- [ ] The `parallel` feature.
+- [x] The `parallel` feature.
 - [ ] `ols` and `gwr` on `POST /statistics`, with their limits set from a
       timing run at 20,000 features and 11 columns on the build machine.
 - [ ] geolang's `regression` tool, its scope, its sweep sample, the prompt
@@ -563,7 +564,7 @@ nubis-statistics, GWR on Georgia, planar unless noted:
       standard errors at every county, within 1e-6 relative.
 - [x] An entered adaptive bandwidth of 4 is an error with a feature number.
       45 rows with 3 variables is an error with the count 49.
-- [ ] `parallel` on and off give equal bits.
+- [x] `parallel` on and off give equal bits.
 
 nubis-statistics, autocorrelation:
 

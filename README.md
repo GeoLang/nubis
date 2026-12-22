@@ -146,6 +146,7 @@ read and write JSON, and `nubis-statistics-wasm` exports the same function to Ja
   `bandwidth_kind` is `adaptive` (a count of features) or `fixed` (a distance), and `bandwidth`
   is `{"search": "aicc"}`, `{"search": "cross_validation"}` or `{"given": 90}`. It needs at
   least 43 features plus 2 per explanatory column.
+- The cargo feature `parallel` runs `gwr` on every core with rayon, with the same results.
 - The response has `columns`, each with one value or null per input feature, and `report`.
   A feature with a missing location or value is left out and has null in every column.
 - `local_moran_class` and `gi_star_significant_z` have a value only where the feature is

@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- 2026-12-22: `nubis-statistics` has a `parallel` feature that fits geographically weighted
+  regression on every core with rayon. The results are the same bit for bit.
 - 2026-12-22: `nubis-statistics` fits geographically weighted regression with the method
   `gwr`: bisquare and gaussian kernels, adaptive and fixed bandwidths, a bandwidth search by
   AICc or cross validation, and local coefficients, standard errors, R², condition numbers

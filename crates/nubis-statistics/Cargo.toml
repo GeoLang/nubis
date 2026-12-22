@@ -7,8 +7,12 @@ license.workspace = true
 repository.workspace = true
 rust-version = "1.89"
 
+[features]
+parallel = ["dep:rayon"]
+
 [dependencies]
 nalgebra = "0.35"
+rayon = { version = "1.12", optional = true }
 serde = { version = "1", features = ["derive"] }
 statrs = { version = "0.19", default-features = false, features = ["std"] }
 thiserror = "2"

@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
 use nalgebra::{Cholesky, DMatrix, DVector, SymmetricEigen};
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use statrs::distribution::{ContinuousCDF, StudentsT};
 
@@ -207,6 +209,33 @@ impl ModelTotals {
     }
 }
 
+#[cfg(feature = "parallel")]
+fn map_features<T: Send>(feature_count: usize, map: impl Fn(usize) -> T + Sync + Send) -> Vec<T> {
+    (0..feature_count).into_par_iter().map(map).collect()
+}
+
+#[cfg(not(feature = "parallel"))]
+fn map_features<T>(feature_count: usize, map: impl Fn(usize) -> T) -> Vec<T> {
+    (0..feature_count).map(map).collect()
+}
+
+#[cfg(feature = "parallel")]
+fn try_map_features<T: Send>(
+    feature_count: usize,
+    map: impl Fn(usize) -> Result<T, Error> + Sync + Send,
+) -> Result<Vec<T>, Error> {
+    // rayon returns any one of several errors when it collects results itself
+    map_features(feature_count, map).into_iter().collect()
+}
+
+#[cfg(not(feature = "parallel"))]
+fn try_map_features<T>(
+    feature_count: usize,
+    map: impl Fn(usize) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
+    (0..feature_count).map(map).collect()
+}
+
 fn nth_smallest(values: &[f64], count: usize) -> f64 {
     let mut values = values.to_vec();
     *values.select_nth_unstable_by(count - 1, f64::total_cmp).1
@@ -329,12 +358,10 @@ impl LocalModel<'_> {
     }
 
     fn criterion_value(&self, bandwidth: f64, criterion: BandwidthCriterion) -> Result<f64, Error> {
-        let points = (0..self.positions.len())
-            .map(|feature| {
-                let weighted_rows = self.weighted_rows(feature, bandwidth);
-                Ok(self.local_fit(feature, &weighted_rows)?.point)
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+        let points = try_map_features(self.positions.len(), |feature| {
+            let weighted_rows = self.weighted_rows(feature, bandwidth);
+            Ok(self.local_fit(feature, &weighted_rows)?.point)
+        })?;
         let totals = ModelTotals::of(points.iter())?;
         match criterion {
             BandwidthCriterion::Aicc => Ok(totals.aicc),
@@ -357,10 +384,13 @@ impl LocalModel<'_> {
         }
         let mut lower = 0.0_f64;
         let mut largest = 0.0_f64;
-        for feature in 0..feature_count {
+        for (reach, farthest) in map_features(feature_count, |feature| {
             let squared_distances = self.squared_distances(feature);
-            lower = lower.max(nth_smallest(&squared_distances, 2 * column_count));
-            largest = squared_distances.into_iter().fold(largest, f64::max);
+            let reach = nth_smallest(&squared_distances, 2 * column_count);
+            (reach, squared_distances.into_iter().fold(0.0, f64::max))
+        }) {
+            lower = lower.max(reach);
+            largest = largest.max(farthest);
         }
         BandwidthLimits {
             lower: self.distance.from_straight_line(lower.sqrt()),
@@ -483,9 +513,9 @@ pub fn fit(request: &GwrRequest, feature_limit: usize) -> Result<StatisticsRespo
         }
     };
 
-    let locals = (0..rows.len())
-        .map(|feature| model.local_diagnostics(feature, bandwidth))
-        .collect::<Result<Vec<_>, Error>>()?;
+    let locals = try_map_features(rows.len(), |feature| {
+        model.local_diagnostics(feature, bandwidth)
+    })?;
     let totals = ModelTotals::of(locals.iter().map(|local| &local.fit.point))?;
     // rounding leaves a small sum in place of 0
     if totals.residual_sum_of_squares < 1e-24 * dependent.norm_squared() {
@@ -589,9 +619,9 @@ pub fn fit(request: &GwrRequest, feature_limit: usize) -> Result<StatisticsRespo
     );
     add_column(
         "gwr_local_r2",
-        (0..rows.len())
-            .map(|feature| model.local_r_squared(feature, bandwidth, &residuals))
-            .collect(),
+        map_features(rows.len(), |feature| {
+            model.local_r_squared(feature, bandwidth, &residuals)
+        }),
     );
     add_column(
         "gwr_condition_number",
