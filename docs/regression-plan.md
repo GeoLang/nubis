@@ -231,10 +231,13 @@ a small bandwidth skips most of the multiplications.
 | Where | GWR | OLS, Moran's I, LISA, Gi\* | Threads |
 |---|---|---|---|
 | Toolbox, wasm | 5,000 features | 20,000 features | 1, in the toolbox worker |
-| geodukt route | 20,000 features | 50,000 features | rayon, one run at a time |
+| geodukt route | 20,000 features | 50,000 features | 1, rayon with GWR, one run at a time |
 
 At most 10 explanatory columns after categories are expanded, in both. The
-GWR limits are starting values. The measurement in Parts sets them so that
+GWR limits are starting values. The other limits are measured: 20,000
+features in wasm take 1.8 s for OLS with 10 columns, and 50,000 on the route
+take 1.9 s with 8 neighbours and 9.8 s with 380, the most the pair limit
+allows. The measurement in Parts sets them so that
 the slowest allowed run stays under 30 s in the toolbox and 120 s on the
 route. Over the limit is an error with the count and the limit, never a
 sample of the rows. For comparison, Li and others gave about 15,000 features
@@ -347,11 +350,11 @@ pub fn wasm_run_statistics(request_json: &str) -> Result<String, JsError>;
 - `engine.ts`: `ToolOutput` of kind `features` gets an optional `statistics`
   report, so batch steps and "Last result" work with no change. Moran's I
   returns its input features with a report.
-- `ToolboxPanel.tsx`: a `StatisticsReport` component under the result with
+- `StatisticsReportView.tsx`: the report under the result with
   the coefficient table and the diagnostics. Each failed check is one
   sentence, for example "Residuals are clustered (Moran's I 0.075,
   p 0.013). A variable is missing, or the relationship changes across the
-  area. Try GWR."
+  area." The sentence ends with "Try GWR." once that tool exists.
 
 Drawing the result:
 
@@ -385,10 +388,10 @@ Drawing the result:
 ## geodukt and geolang
 
 - geodukt: `statistics.rs` with `POST /statistics` behind
-  `auth::require_run_access`, a body limit of 32 MB on that route since
-  axum's default is 2 MB, `spawn_blocking`, and a semaphore with one permit.
-  A request that waits over 60 s for it gets 503. Bad input is 400 with the
-  nubis message. It is not a manifest operation, because a pipeline step
+  `auth::require_run_access`, a body limit of 8 MB on that route since
+  axum's default is 2 MB and 50,000 features with one column are about 3 MB,
+  `spawn_blocking`, and a semaphore with one permit. A request that
+  waits over 60 s for it gets 503. Bad input is 400 with the nubis message. It is not a manifest operation, because a pipeline step
   returns features only and the report has no place in it.
 - A user with an editor or admin token can call the route where geodukt is
   reachable. In the platform stack nginx proxies only `/api/pipeline/runs`,
@@ -403,7 +406,7 @@ Drawing the result:
   `#9ca3af` as the colour.
 - Both names go into `TOOL_SCOPES` with `GEODUKT_RUN_SCOPE`, so a viewer role
   cannot run them, into `tool_sweep/arguments.py`, and into the prompt in
-  `agent_manager.py`. That prompt now sends "hotspots" to `cluster_points`.
+  `agent_manager.py`.
   Hot spots of a value go to `spatial_autocorrelation`, and dense groups of
   points stay with `cluster_points`.
 
@@ -417,10 +420,10 @@ explanatory variables, reads the diagnostics, and maps the residuals.
       `wasm32-unknown-unknown`.
 - [x] OLS with its diagnostics and residual Moran's I.
 - [x] `run`, the JSON types and `nubis-statistics-wasm`.
-- [ ] The wasm in ViewTopia, `statistics.ts`, the worker op and the `ols`
+- [x] The wasm in ViewTopia, `statistics.ts`, the worker op and the `ols`
       tool.
-- [ ] `StatisticsReport`, "Shade by", `zero-centred` and `burd`.
-- [ ] README and CHANGELOG entries in nubis and ViewTopia.
+- [x] The report, "Shade by", `zero-centred` and `burd`.
+- [x] README and CHANGELOG entries in nubis and ViewTopia.
 
 Phase 2, GWR in the toolbox. A user maps where each coefficient is
 significant, and its sign and size there.
@@ -448,11 +451,13 @@ chat.
 - [x] `morans_i`, `local_morans_i`, `getis_ord_gi_star` and
       Benjamini-Hochberg.
 - [x] `getis_ord_gi_star` and its tests deleted from `nubis-core`.
-- [ ] The three toolbox tools and the LISA colours.
-- [ ] `POST /statistics` in geodukt for these three methods, with the limit
+- [x] The three toolbox tools and the LISA colours.
+- [x] `POST /statistics` in geodukt for these three methods, with the limit
       set from a timing run on the build machine.
-- [ ] geolang's `spatial_autocorrelation` tool, its scope, its sweep sample,
-      the prompt and one eval task.
+- [x] geolang's `spatial_autocorrelation` tool, its scope, its sweep sample
+      and the prompt.
+- [ ] One eval task, written in `test_nl_evals.py` and not yet run against a
+      model.
 
 ## Test data
 
@@ -505,7 +510,8 @@ nubis-statistics, OLS:
 - [x] Georgia residual Moran's I with 8 planar neighbours: 0.0747994, z
       2.475468, p 0.013306.
 - [x] A category column b, b, b, a, a, a with y = 7, 6, 8, 1, 2, 3 gives
-      intercept 2 and b 5, with reference a. Eleven values is an error with the column name.
+      intercept 2 and b 5, with reference a. Eleven values is an error
+      with the column name.
 - [x] One null in `PctPov` and one null location leave 157 rows in the fit, a
       null in those rows of each result column, and a left out count of 2.
 - [x] A constant column and a column equal to the sum of two others are
@@ -575,42 +581,53 @@ nubis-statistics-wasm:
 
 ViewTopia, vitest:
 
-- [ ] `tests/unit/toolbox-statistics.test.ts` runs the vendored wasm through
-      `initSync` on Georgia as lon/lat points: OLS coefficients as above, GWR
-      at 90 with AICc 896.702096, a feature with a null keeps its geometry and
-      has null results, and polygons give the result of their centroids.
-- [ ] `tests/unit/symbology.test.ts`: `zero-centred` on -2 to 10 gives breaks
+- [x] `tests/unit/toolbox-statistics.test.ts` runs the vendored wasm through
+      `initSync` on Georgia as lon/lat points: OLS coefficients as above, the
+      Moran's I, LISA and Gi\* values of `esda` for great circle neighbours, a
+      feature with a null keeps its geometry and has null results, and
+      polygons give the result of their centroids.
+- [x] `tests/unit/symbology.test.ts`: `zero-centred` on -2 to 10 gives breaks
       -10, -6, -2, 2, 6. `columnSymbology` picks it with `burd` for that
       column, and `equal` with `viridis` for 1 to 10. A null keeps the layer
-      colour.
-- [ ] `tests/unit/toolbox-panel.test.tsx`: the report lists each variable,
-      "Shade by" starts at the first significant column with two values, and
-      an engine error is shown.
+      colour. LISA classes and hot spots have fixed colours.
+- [x] `tests/unit/toolbox-panel.test.tsx`: the report lists each variable and
+      each failed check, "Shade by" starts at the standardized residual, and
+      the added layer has its colours.
+- [ ] The same three files for GWR: AICc 896.702096 at 90, and "Shade by"
+      starts at the first significant column with two values.
 
 ViewTopia, Playwright under `playwright.panels.config.js`:
 
-- [ ] `tests/e2e/panels/statistics.spec.js` imports Georgia, runs GWR from the
-      panel with an entered bandwidth of 90, reads "896.70" in the report,
-      adds the layer, and reads gray for county 13001 and a `viridis`
-      colour for a significant county from the map source, shaded by
-      `gwr_significant_PctPov`. Shaded by `gwr_standardized_residual`, the
-      largest residual is the red end of `burd`.
+- [x] `tests/e2e/panels/statistics.spec.js` imports Georgia, runs OLS and the
+      three autocorrelation tools from the panel, reads the numbers in the
+      report, adds the layers, and reads the colours MapLibre draws: red for
+      the largest residual, the LISA colours, and gray for county 13001.
+- [ ] The same spec runs GWR with an entered bandwidth of 90, reads "896.70"
+      in the report, adds the layer, and reads gray for county 13001 and a
+      `viridis` colour for a significant county, shaded by
+      `gwr_significant_PctPov`.
 - [ ] The same spec times a Gaussian search over 5,000 generated points and 10
       variables, attaches the time, and fails at 30 s.
 
 geodukt and geolang:
 
+- [x] `POST /statistics` with four points returns Moran's I 0.6. A viewer
+      token gets 403, 50,001 features get 400 with the limit, a body of 5 MB
+      is accepted, and a request behind a long run gets 503.
+- [x] `spatial_autocorrelation` on a polygon GeoPackage against a stub geodukt
+      sends centroids and only the chosen column, writes every row with the
+      source columns kept, and returns the `shade_by` column. A column that is
+      not in the file is an error with the column list.
 - [ ] `POST /statistics` with the Georgia request returns AICc 896.462831 for
-      planar adaptive bisquare at 90. A viewer token gets 403, 20,001
-      features get 400 with the limit, and a body of 5 MB is accepted.
+      planar adaptive bisquare at 90. 20,001 features get 400 with the limit.
 - [ ] `regression` on a Georgia GeoPackage against a stub geodukt sends
       centroids and only the chosen columns, writes 159 rows with the source
-      columns kept, and returns the critical t and the `shade_by` column. A
-      column that is not in the file is an error with the column list.
+      columns kept, and returns the critical t and the `shade_by` column.
 - [ ] Two eval tasks: "does poverty explain education the same way across
       Georgia" calls `regression` with `gwr`, and "which variables predict
-      education" calls it with `ols`. A third, in phase 4: "where are
-      clusters of high education" calls `spatial_autocorrelation`.
+      education" calls it with `ols`.
+- [ ] One eval task: "where are clusters of high education" calls
+      `spatial_autocorrelation`, and not `cluster_points`.
 
 ## Open questions
 
