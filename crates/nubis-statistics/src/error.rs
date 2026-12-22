@@ -48,4 +48,20 @@ pub enum Error {
     TooManyPairs { limit: usize },
     #[error("Moran's I of {column} is the same for every arrangement of its values")]
     SameInEveryArrangement { column: String },
+    #[error("the fixed bandwidth must be a distance above 0")]
+    NoBandwidthDistance,
+    #[error("the adaptive bandwidth must be a whole number from 1 to {features}")]
+    BandwidthNotACount { features: usize },
+    #[error(
+        "the features around feature {feature} cannot be fitted on their own, so use a wider bandwidth or fewer columns"
+    )]
+    SingularLocalFit { feature: usize },
+    #[error("the bandwidth leaves too few degrees of freedom, so use a wider one")]
+    TooFewDegreesOfFreedom,
+    #[error(
+        "no bandwidth gives a fit at every feature, so remove a column, a category that clusters in space often causes this"
+    )]
+    NoUsableBandwidth,
+    #[error("two result columns have the name {column}, so rename an explanatory column")]
+    DuplicateResultColumn { column: String },
 }

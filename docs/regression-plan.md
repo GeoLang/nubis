@@ -101,7 +101,8 @@ The definitions follow
 every number has a published value to check.
 
 - Kernels: bisquare, `(1 - (d/b)²)²` below b and 0 beyond, and Gaussian,
-  `exp(-0.5 (d/b)²)`. The default is bisquare.
+  `exp(-0.5 (d/b)²)`. The default is bisquare. Gaussian weights beyond 9b are
+  below 1e-17 and are left out of the sums.
 - Bandwidth: fixed, b is a distance, or adaptive, b is the distance from the
   feature to its N-th nearest feature, itself included, times 1.0000001. The
   default is adaptive.
@@ -121,15 +122,19 @@ Bandwidth selection by AICc, the default, or by leave-one-out cross
 validation, `Σ (e / (1 - S_ii))² / n`:
 
 - Golden section search with mgwr's ratio 0.38197 and tolerance 1e-5, over
-  whole numbers for an adaptive bandwidth.
+  whole numbers for an adaptive bandwidth. It also stops when the interval is
+  narrower than 1e-4 of its upper end.
+- The cross validation score is compared as `n ln(CV)`, which has the same
+  minimum. On CV itself the tolerance depends on the unit of the dependent
+  variable, and a search on a column of small values stops at its first step.
 - Adaptive limits are 40 + 2p to n, as in mgwr. Fewer than 40 + 2p + 1
-  features is an error.
+  features is an error for every GWR, with a fixed or entered bandwidth too.
 - Fixed limits are the smallest distance at which every feature has 2p
   features in reach, itself included, up to twice the largest distance.
   mgwr's lower limit is half the smallest distance, where most fits are
   singular.
 - A location is singular when the reciprocal condition number of its scaled A
-  is below 1e-12.
+  in the 1-norm is below 1e-12.
 - A candidate is rejected when any location is singular, or when trace(S) is
   n - 2 or more, where the AICc formula changes sign. The report includes
   the number rejected.
@@ -234,11 +239,13 @@ a small bandwidth skips most of the multiplications.
 | geodukt route | 20,000 features | 50,000 features | 1, rayon with GWR, one run at a time |
 
 At most 10 explanatory columns after categories are expanded, in both. The
-GWR limits are starting values. The other limits are measured: 20,000
-features in wasm take 1.8 s for OLS with 10 columns, and 50,000 on the route
+GWR limit on the route is a starting value. The other limits are measured:
+20,000 features in wasm take 1.8 s for OLS with 10 columns, and 50,000 on the route
 take 1.9 s with 8 neighbours and 9.8 s with 380, the most the pair limit
-allows. The measurement in Parts sets them so that
-the slowest allowed run stays under 30 s in the toolbox and 120 s on the
+allows. A GWR search over 5,000 features with 10 columns takes up to 24.0 s in
+wasm under node on the build machine, for a fixed Gaussian kernel by cross
+validation, and 3.4 s with the default kernel. The measurement in Parts sets
+them so that the slowest allowed run stays under 30 s in the toolbox and 120 s on the
 route. Over the limit is an error with the count and the limit, never a
 sample of the rows. For comparison, Li and others gave about 15,000 features
 as the most that open source GWR software could fit on a desktop in 2019
@@ -279,14 +286,14 @@ dependencies stay out of it.
   0.35.0 is Apache-2.0 and statrs 0.19.1 is MIT, both allowed by `deny.toml`,
   and both need Rust 1.89. `rayon` under a `parallel` feature comes with GWR.
 - Modules: `table.rs` (columns, categories, missing rows), `neighbours.rs`
-  (distances and neighbours), `ols.rs`, `autocorrelation.rs`, `error.rs`, and
-  `gwr.rs` and `bandwidth.rs` with GWR.
+  (distances and neighbours), `design.rs` (the design matrix and its QR),
+  `ols.rs`, `autocorrelation.rs`, `error.rs`, and `gwr.rs` and `bandwidth.rs` with GWR.
 
 The library has one entry point. The limit is an argument and not part of the
 request, so a caller of the route cannot raise it.
 
 ```rust
-pub enum StatisticsRequest { Ols(OlsRequest), MoransI(ValueRequest), LocalMoransI(ValueRequest), GetisOrdGiStar(ValueRequest) }
+pub enum StatisticsRequest { Ols(OlsRequest), Gwr(GwrRequest), MoransI(ValueRequest), LocalMoransI(ValueRequest), GetisOrdGiStar(ValueRequest) }
 pub struct OlsRequest { pub locations: FeatureLocations, pub neighbours: NeighbourRule, pub dependent: Column, pub explanatory: Vec<Column> }
 pub struct ValueRequest { pub locations: FeatureLocations, pub neighbours: NeighbourRule, pub value: Column }
 pub struct FeatureLocations { pub coordinates: Vec<Option<[f64; 2]>>, pub distance: DistanceKind }
@@ -298,12 +305,13 @@ pub enum ColumnValues { Numbers(Vec<Option<f64>>), Categories(Vec<Option<String>
 pub fn run(request: &StatisticsRequest, feature_limit: usize) -> Result<StatisticsResponse, Error>;
 ```
 
-The JSON is tagged by `method`: `ols`, `morans_i`, `local_morans_i` or
-`getis_ord_gi_star`, and `gwr` later. `StatisticsResponse` has `columns`, each
+The JSON is tagged by `method`: `ols`, `gwr`, `morans_i`, `local_morans_i` or
+`getis_ord_gi_star`. `StatisticsResponse` has `columns`, each
 a name and one value or null per input row, and `report`, the model numbers
 and the counts. The README has an example.
 
-GWR adds `Gwr(GwrRequest)` with these types:
+`GwrRequest` has the fields of `OlsRequest` with `kernel`, `bandwidth_kind`
+and `bandwidth`, of these types:
 
 ```rust
 pub enum KernelShape { Bisquare, Gaussian }
@@ -428,11 +436,11 @@ explanatory variables, reads the diagnostics, and maps the residuals.
 Phase 2, GWR in the toolbox. A user maps where each coefficient is
 significant, and its sign and size there.
 
-- [ ] The two kernels, fixed and adaptive, and the local fit with standard
+- [x] The two kernels, fixed and adaptive, and the local fit with standard
       errors, trace(S) and trace(S'S).
-- [ ] Bandwidth search by AICc and by cross validation, with the limits and
+- [x] Bandwidth search by AICc and by cross validation, with the limits and
       rejections above.
-- [ ] The corrected critical t, local R², local condition number and VIF, and
+- [x] The corrected critical t, local R², local condition number and VIF, and
       residual Moran's I.
 - [ ] The `gwr` tool, its parameters and its report.
 - [ ] The toolbox limit set from the measurement in `statistics.spec.js`.
@@ -519,41 +527,41 @@ nubis-statistics, OLS:
 
 nubis-statistics, GWR on Georgia, planar unless noted:
 
-- [ ] Adaptive bisquare at 90, GWR4: RSS 2090.125305, trace(S) 14.925095,
+- [x] Adaptive bisquare at 90, GWR4: RSS 2090.125305, trace(S) 14.925095,
       trace(S'S) 10.193958, σ 3.872954, AICc 896.462831, CV 19.186726, R²
       0.592415, within 1e-5 relative.
-- [ ] The same run, all 159 rows of `georgia_BS_NN_listwise.csv`:
+- [x] The same run, all 159 rows of `georgia_BS_NN_listwise.csv`:
       coefficients, standard errors, t, predicted, residual, standardized
       residual and local R² within 1e-4 relative, 1e-2 for `PctBlack`, the
       tolerances in mgwr's test. County 13001 has coefficients 18.375924,
       -0.087919, -0.218522, 0.069101, standard errors 2.414905, 0.021113,
       0.115485, 0.048422 and local R² 0.551117.
-- [ ] The same run: corrected alpha 0.01017489, critical t 2.6011011542649,
-      both in mgwr's test. Significant counties are 159 for the intercept,
-      159 for `PctRural`, 56 for `PctPov` and 3 for `PctBlack`. With no
+- [x] The same run: corrected alpha 0.01017489, critical t 2.6011011542649,
+      both in mgwr's test, the second within 1e-7. Significant counties are 159
+      for the intercept, 159 for `PctRural`, 56 for `PctPov` and 3 for `PctBlack`. With no
       correction `PctPov` has 87 and `PctBlack` 32.
-- [ ] The same run: condition number 14.917945 at county 13001 and 7.980102
+- [x] The same run: condition number 14.917945 at county 13001 and 7.980102
       to 17.795481 over all, none above 30. VIFs at 13001 are 1.088715,
       1.433901, 1.387216.
-- [ ] The same run: residual Moran's I -0.0067671, z -0.011927, so the
+- [x] The same run: residual Moran's I -0.0067671, z -0.011927, so the
       clustering in the OLS residuals is gone.
-- [ ] Fixed bisquare at 209267.689, fixed Gaussian at 87308.298 and adaptive
+- [x] Fixed bisquare at 209267.689, fixed Gaussian at 87308.298 and adaptive
       Gaussian at 49 match their GWR4 files. AICc is 894.982602, 895.290158
       and 896.184042.
-- [ ] Adaptive bisquare search: 93 with AICc 896.349995, the lowest of every
+- [x] Adaptive bisquare search: 93 with AICc 896.349995, the lowest of every
       whole number from 48 to 159. By CV it is 147. Adaptive Gaussian gives
       50 and 68. GWR4's search stopped at 90.398, because it does not round
       its candidates.
-- [ ] Fixed search from the lower limit 79327.336: bisquare 211030 with AICc
+- [x] Fixed search from the lower limit 79327.336: bisquare 211030 with AICc
       894.97306, Gaussian 88644 with 895.27873, within 50 m and 1e-3. By CV
       316508 and 129989.
-- [ ] Great circle on `Longitud` and `Latitud`, adaptive bisquare at 90:
+- [x] Great circle on `Longitud` and `Latitud`, adaptive bisquare at 90:
       AICc 896.702096, RSS 2091.783288, county 13001 coefficients 18.312227,
       -0.088266, -0.212145, 0.067790. The search gives 92 with AICc
       896.361128.
-- [ ] A fixed Gaussian bandwidth of 1e12 gives the OLS coefficients and
+- [x] A fixed Gaussian bandwidth of 1e12 gives the OLS coefficients and
       standard errors at every county, within 1e-6 relative.
-- [ ] An entered adaptive bandwidth of 4 is an error with a feature number.
+- [x] An entered adaptive bandwidth of 4 is an error with a feature number.
       45 rows with 3 variables is an error with the count 49.
 - [ ] `parallel` on and off give equal bits.
 

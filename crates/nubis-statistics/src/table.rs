@@ -104,6 +104,10 @@ impl CompleteRows {
         self.rows.len()
     }
 
+    pub fn feature_number(&self, row: usize) -> usize {
+        self.rows[row] + 1
+    }
+
     pub fn left_out_count(&self) -> usize {
         self.total - self.rows.len()
     }

@@ -19,7 +19,7 @@ Point cloud processing engine for the GeoLang GIS stack.
 - **Statistical outlier removal**: `statistical_outlier_removal` drops points whose mean distance to their k nearest neighbours is more than a multiple of the standard deviation above the average, also by brute-force search
 - **Spatial indexing**: `Octree` with radius queries, a configurable leaf size and subdivision capped at depth 20
 - **Geostatistics**: empirical variograms, spherical, exponential and gaussian models (only the spherical one has a fitter, `VariogramModel::fit_spherical`), ordinary kriging onto a grid
-- **Feature statistics**: `nubis-statistics` fits ordinary least squares and computes Moran's I, local Moran's I (LISA) and Getis-Ord Gi* over a table of features. See [Feature statistics](#feature-statistics)
+- **Feature statistics**: `nubis-statistics` fits ordinary least squares and geographically weighted regression (GWR), and computes Moran's I, local Moran's I (LISA) and Getis-Ord Gi* over a table of features. See [Feature statistics](#feature-statistics)
 
 ## Usage
 
@@ -123,7 +123,7 @@ Limits worth knowing:
 
 `nubis_statistics::run` takes one request and a limit on the number of features. The types
 read and write JSON, and `nubis-statistics-wasm` exports the same function to JavaScript as
-`runStatistics(requestJson)`, with a limit of 20,000 features.
+`runStatistics(requestJson)`, with a limit of 5,000 features for `gwr` and 20,000 for the rest.
 
 ```json
 {
@@ -138,14 +138,20 @@ read and write JSON, and `nubis-statistics-wasm` exports the same function to Ja
 }
 ```
 
-- `method` is `ols`, `morans_i`, `local_morans_i` or `getis_ord_gi_star`. The last three take
+- `method` is `ols`, `gwr`, `morans_i`, `local_morans_i` or `getis_ord_gi_star`. The last three take
   one `value` column in place of `dependent` and `explanatory`.
 - `distance` is `great_circle` for longitude and latitude, or `planar`. `neighbours` is
   `{"nearest": count}` or `{"within": distance}`, in meters for `great_circle`.
+- `gwr` takes the fields of `ols` and three more: `kernel` is `bisquare` or `gaussian`,
+  `bandwidth_kind` is `adaptive` (a count of features) or `fixed` (a distance), and `bandwidth`
+  is `{"search": "aicc"}`, `{"search": "cross_validation"}` or `{"given": 90}`. It needs at
+  least 43 features plus 2 per explanatory column.
 - The response has `columns`, each with one value or null per input feature, and `report`.
   A feature with a missing location or value is left out and has null in every column.
 - `local_moran_class` and `gi_star_significant_z` have a value only where the feature is
   significant at 0.05 after the Benjamini-Hochberg correction.
+- `gwr_significant_<name>` has the local coefficient only where its t is at or above
+  `critical_t`, the 0.05 level corrected for multiple tests by da Silva and Fotheringham 2016.
 
 ## License
 

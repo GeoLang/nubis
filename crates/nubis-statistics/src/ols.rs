@@ -3,12 +3,11 @@ use serde::{Deserialize, Serialize};
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, StudentsT};
 
 use crate::autocorrelation::MoranTest;
+use crate::design::{CategoryReference, Design, ExplanatoryColumns};
 use crate::error::Error;
 use crate::neighbours::{NeighbourRule, Neighbours};
-use crate::table::{Column, ColumnValues, CompleteRows, FeatureLocations};
-use crate::{Report, ResultColumn, ResultValues, StatisticsResponse};
-
-const EXPLANATORY_LIMIT: usize = 10;
+use crate::table::{Column, CompleteRows, FeatureLocations};
+use crate::{Report, ResultColumn, StatisticsResponse};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,12 +32,6 @@ pub struct OlsVariable {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct CategoryReference {
-    pub column: String,
-    pub reference: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub struct OlsReport {
     pub dependent: String,
     pub feature_count: usize,
@@ -57,40 +50,6 @@ pub struct OlsReport {
     pub koenker: f64,
     pub koenker_p: f64,
     pub residual_moran: MoranTest,
-}
-
-struct ExplanatoryColumns {
-    named: Vec<(String, Vec<f64>)>,
-    references: Vec<CategoryReference>,
-}
-
-fn expand_explanatory(
-    columns: &[Column],
-    rows: &CompleteRows,
-) -> Result<ExplanatoryColumns, Error> {
-    let mut named = Vec::new();
-    let mut references = Vec::new();
-    for column in columns {
-        match &column.values {
-            ColumnValues::Numbers(_) => named.push((column.name.clone(), rows.numbers(column)?)),
-            ColumnValues::Categories(values) => {
-                let indicators = rows.indicators(&column.name, values)?;
-                named.extend(indicators.columns);
-                references.push(CategoryReference {
-                    column: column.name.clone(),
-                    reference: indicators.reference,
-                });
-            }
-        }
-    }
-    match named.len() {
-        0 => Err(Error::NoExplanatoryColumns),
-        columns if columns > EXPLANATORY_LIMIT => Err(Error::TooManyColumns {
-            columns,
-            limit: EXPLANATORY_LIMIT,
-        }),
-        _ => Ok(ExplanatoryColumns { named, references }),
-    }
 }
 
 fn centred_square_sum(values: &[f64]) -> f64 {
@@ -154,32 +113,19 @@ pub fn fit(request: &OlsRequest, feature_limit: usize) -> Result<StatisticsRespo
     let rows = CompleteRows::find(&request.locations, &columns, feature_limit)?;
     rows.require(1)?;
     let dependent = DVector::from_vec(rows.numbers(&request.dependent)?);
-    let explanatory = expand_explanatory(&request.explanatory, &rows)?;
+    let explanatory = ExplanatoryColumns::expand(&request.explanatory, &rows)?;
     let row_count = rows.len();
     let column_count = explanatory.named.len() + 1;
     rows.require(column_count + 3)?;
-
-    let mut names = vec!["intercept".to_string()];
-    let mut design = DMatrix::from_element(row_count, column_count, 1.0);
-    for (index, (name, values)) in explanatory.named.into_iter().enumerate() {
-        names.push(name);
-        design.set_column(index + 1, &DVector::from_vec(values));
-    }
-    let lengths: Vec<f64> = design.column_iter().map(|column| column.norm()).collect();
-    let mut scaled = design.clone();
-    for (mut column, length) in scaled.column_iter_mut().zip(&lengths) {
-        column /= *length;
-    }
-    let factors = scaled.qr();
-    let orthonormal = factors.q();
-    let triangular = factors.r();
-    // rounding leaves a small number here in place of 0
-    if let Some(index) = (0..column_count).find(|index| triangular[(*index, *index)].abs() < 1e-10)
-    {
-        return Err(Error::DependentColumns {
-            column: names[index].clone(),
-        });
-    }
+    let Design {
+        names,
+        category_references,
+        matrix: design,
+        lengths,
+        orthonormal,
+        triangular,
+        ..
+    } = Design::factor(explanatory, row_count)?;
     let mut inverse = triangular
         .solve_upper_triangular(&DMatrix::identity(column_count, column_count))
         .unwrap();
@@ -261,29 +207,22 @@ pub fn fit(request: &OlsRequest, feature_limit: usize) -> Result<StatisticsRespo
     });
     Ok(StatisticsResponse {
         columns: vec![
-            ResultColumn {
-                name: "ols_predicted",
-                values: ResultValues::Numbers(
-                    rows.to_all_rows(predicted.iter().copied().map(Some)),
-                ),
-            },
-            ResultColumn {
-                name: "ols_residual",
-                values: ResultValues::Numbers(
-                    rows.to_all_rows(residuals.iter().copied().map(Some)),
-                ),
-            },
-            ResultColumn {
-                name: "ols_standardized_residual",
-                values: ResultValues::Numbers(rows.to_all_rows(standardized)),
-            },
+            ResultColumn::numbers(
+                "ols_predicted",
+                rows.to_all_rows(predicted.iter().copied().map(Some)),
+            ),
+            ResultColumn::numbers(
+                "ols_residual",
+                rows.to_all_rows(residuals.iter().copied().map(Some)),
+            ),
+            ResultColumn::numbers("ols_standardized_residual", rows.to_all_rows(standardized)),
         ],
         report: Report::Ols(OlsReport {
             dependent: request.dependent.name.clone(),
             feature_count: row_count,
             left_out_count: rows.left_out_count(),
             variables,
-            category_references: explanatory.references,
+            category_references,
             r_squared,
             adjusted_r_squared: 1.0 - (1.0 - r_squared) * (n - 1.0) / degrees,
             f,

@@ -22,7 +22,7 @@ pub enum NeighbourRule {
 }
 
 impl DistanceKind {
-    fn position(self, [x, y]: [f64; 2]) -> [f64; 3] {
+    pub fn position(self, [x, y]: [f64; 2]) -> [f64; 3] {
         // straight lines through a sphere sort in the same order as great circles
         match self {
             DistanceKind::Planar => [x, y, 0.0],
@@ -38,7 +38,7 @@ impl DistanceKind {
         }
     }
 
-    fn straight_line(self, distance: f64) -> f64 {
+    pub fn straight_line(self, distance: f64) -> f64 {
         match self {
             DistanceKind::Planar => distance,
             DistanceKind::GreatCircle => {
@@ -47,9 +47,19 @@ impl DistanceKind {
             }
         }
     }
+
+    pub fn from_straight_line(self, straight_line: f64) -> f64 {
+        match self {
+            DistanceKind::Planar => straight_line,
+            // rounding gives opposite points a line slightly longer than 2
+            DistanceKind::GreatCircle => {
+                2.0 * EARTH_RADIUS_METERS * (straight_line / 2.0).min(1.0).asin()
+            }
+        }
+    }
 }
 
-fn squared_distance(from: &[f64; 3], to: &[f64; 3]) -> f64 {
+pub fn squared_distance(from: &[f64; 3], to: &[f64; 3]) -> f64 {
     (from[0] - to[0]).powi(2) + (from[1] - to[1]).powi(2) + (from[2] - to[2]).powi(2)
 }
 

@@ -1,11 +1,17 @@
+use nubis_statistics::StatisticsRequest;
 use wasm_bindgen::prelude::*;
 
 const FEATURE_LIMIT: usize = 20_000;
+const GWR_FEATURE_LIMIT: usize = 5_000;
 
 #[wasm_bindgen(js_name = "runStatistics")]
 pub fn wasm_run_statistics(request_json: &str) -> Result<String, JsError> {
     let request = serde_json::from_str(request_json)?;
-    let response = nubis_statistics::run(&request, FEATURE_LIMIT)?;
+    let feature_limit = match request {
+        StatisticsRequest::Gwr(_) => GWR_FEATURE_LIMIT,
+        _ => FEATURE_LIMIT,
+    };
+    let response = nubis_statistics::run(&request, feature_limit)?;
     Ok(serde_json::to_string(&response)?)
 }
 

@@ -41,6 +41,38 @@ impl MoranTest {
             p: two_sided_p(z),
         })
     }
+
+    pub fn under_randomization(
+        deviations: &[f64],
+        neighbours: &Neighbours,
+        column: &str,
+    ) -> Result<Self, Error> {
+        let n = deviations.len() as f64;
+        let square_sum: f64 = deviations.iter().map(|value| value.powi(2)).sum();
+        let neighbour_means = neighbours.neighbour_means(deviations);
+        let i = deviations
+            .iter()
+            .zip(&neighbour_means)
+            .map(|(deviation, neighbour_mean)| deviation * neighbour_mean)
+            .sum::<f64>()
+            / square_sum;
+
+        // the randomization moments of Cliff and Ord 1981, where rows of weights sum to 1 and S0 is n
+        let expected = -1.0 / (n - 1.0);
+        let s1 = neighbours.paired_weight_square_sum();
+        let s2: f64 = neighbours
+            .received_sums(&vec![1.0; deviations.len()])
+            .iter()
+            .map(|received| (1.0 + received).powi(2))
+            .sum();
+        let fourth_power_sum: f64 = deviations.iter().map(|value| value.powi(4)).sum();
+        let kurtosis = n * fourth_power_sum / square_sum.powi(2);
+        let second_moment = (n * ((n * n - 3.0 * n + 3.0) * s1 - n * s2 + 3.0 * n * n)
+            - kurtosis * ((n * n - n) * s1 - 2.0 * n * s2 + 6.0 * n * n))
+            / ((n - 1.0) * (n - 2.0) * (n - 3.0) * n * n);
+        let variance = second_moment - expected * expected;
+        Self::new(i, expected, variance, column)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -137,48 +169,26 @@ impl ValueTable {
     }
 
     fn number_column(&self, name: &'static str, values: &[f64]) -> ResultColumn {
-        ResultColumn {
+        ResultColumn::numbers(
             name,
-            values: ResultValues::Numbers(self.rows.to_all_rows(values.iter().copied().map(Some))),
-        }
+            self.rows.to_all_rows(values.iter().copied().map(Some)),
+        )
     }
 }
 
 pub fn morans_i(request: &ValueRequest, feature_limit: usize) -> Result<StatisticsResponse, Error> {
     let table = ValueTable::read(request, feature_limit)?;
-    let n = table.values.len() as f64;
-    let neighbour_means = table.neighbours.neighbour_means(&table.deviations);
-    let i = table
-        .deviations
-        .iter()
-        .zip(&neighbour_means)
-        .map(|(deviation, neighbour_mean)| deviation * neighbour_mean)
-        .sum::<f64>()
-        / table.square_sum;
-
-    // the randomization moments of Cliff and Ord 1981, where rows of weights sum to 1 and S0 is n
-    let expected = -1.0 / (n - 1.0);
-    let s1 = table.neighbours.paired_weight_square_sum();
-    let s2: f64 = table
-        .neighbours
-        .received_sums(&vec![1.0; table.values.len()])
-        .iter()
-        .map(|received| (1.0 + received).powi(2))
-        .sum();
-    let fourth_power_sum: f64 = table.deviations.iter().map(|value| value.powi(4)).sum();
-    let kurtosis = n * fourth_power_sum / table.square_sum.powi(2);
-    let second_moment = (n * ((n * n - 3.0 * n + 3.0) * s1 - n * s2 + 3.0 * n * n)
-        - kurtosis * ((n * n - n) * s1 - 2.0 * n * s2 + 6.0 * n * n))
-        / ((n - 1.0) * (n - 2.0) * (n - 3.0) * n * n);
-    let variance = second_moment - expected * expected;
-
     Ok(StatisticsResponse {
         columns: Vec::new(),
         report: Report::MoransI(MoranReport {
             value: request.value.name.clone(),
             feature_count: table.rows.len(),
             left_out_count: table.rows.left_out_count(),
-            moran: MoranTest::new(i, expected, variance, &request.value.name)?,
+            moran: MoranTest::under_randomization(
+                &table.deviations,
+                &table.neighbours,
+                &request.value.name,
+            )?,
         }),
     })
 }
@@ -250,7 +260,7 @@ pub fn local_morans_i(
             table.number_column("local_moran_z", &z_scores),
             table.number_column("local_moran_p", &p_values),
             ResultColumn {
-                name: "local_moran_class",
+                name: "local_moran_class".to_string(),
                 values: ResultValues::LocalMoranClasses(
                     table.rows.to_all_rows(significant_classes),
                 ),
@@ -293,10 +303,10 @@ pub fn getis_ord_gi_star(
         columns: vec![
             table.number_column("gi_star_z", &z_scores),
             table.number_column("gi_star_p", &p_values),
-            ResultColumn {
-                name: "gi_star_significant_z",
-                values: ResultValues::Numbers(table.rows.to_all_rows(significant_z)),
-            },
+            ResultColumn::numbers(
+                "gi_star_significant_z",
+                table.rows.to_all_rows(significant_z),
+            ),
         ],
     })
 }
