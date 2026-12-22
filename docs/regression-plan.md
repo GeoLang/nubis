@@ -239,15 +239,18 @@ a small bandwidth skips most of the multiplications.
 | geodukt route | 20,000 features | 50,000 features | 1, rayon with GWR, one run at a time |
 
 At most 10 explanatory columns after categories are expanded, in both. The
-GWR limit on the route is a starting value. The other limits are measured:
+limits are measured on the build machine:
 20,000 features in wasm take 1.8 s for OLS with 10 columns, and 50,000 on the
-route take 1.9 s with 8 neighbours and 9.8 s with 380, the most the pair limit
+route take 2.0 s for OLS with 10 columns, 1.9 s with 8 neighbours and 9.8 s with 380, the most the pair limit
 allows. A GWR search over 5,000 features with 10 columns takes 16.3 s in chromium
 on the build machine for an adaptive Gaussian kernel, and 27.0 s for a fixed
-Gaussian kernel by cross validation, the slowest setting. The measurement in
+Gaussian kernel by cross validation, the slowest setting. On the route, with 4
+CPUs, a Gaussian search over 20,000 features with 10 columns takes 63.5 s for
+an adaptive bandwidth and 47.9 s for a fixed one, both by cross validation. One
+CPU takes 4 times as long, so a server with fewer than 3 CPUs exceeds 120 s. The measurement in
 Parts sets them so that the slowest allowed run stays under 30 s in the
-toolbox and 120 s on the route. Over the limit is an error with the count and the limit, never a
-sample of the rows. For comparison, Li and others gave about 15,000 features
+toolbox and 120 s on the route. Over the limit is an error with the count and
+the limit, never a sample of the rows. For comparison, Li and others gave about 15,000 features
 as the most that open source GWR software could fit on a desktop in 2019
 ([FastGWR](https://par.nsf.gov/biblio/10089658-fast-geographically-weighted-regression-fastgwr-scalable-algorithm-investigate-spatial-process-heterogeneity-millions-observations)).
 
@@ -397,11 +400,12 @@ Drawing the result:
 ## geodukt and geolang
 
 - geodukt: `statistics.rs` with `POST /statistics` behind
-  `auth::require_run_access`, a body limit of 8 MB on that route since
-  axum's default is 2 MB and 50,000 features with one column are about 3 MB,
+  `auth::require_run_access`, a body limit of 16 MB on that route since
+  axum's default is 2 MB and 50,000 features with 11 columns are 13.7 MB,
   `spawn_blocking`, and a semaphore with one permit. A request that
-  waits over 60 s for it gets 503. Bad input is 400 with the nubis message. It is not a manifest operation, because a pipeline step
-  returns features only and the report has no place in it.
+  waits over 60 s for it gets 503. Bad input is 400 with the nubis message. It
+  is not a manifest operation, because a pipeline step returns features only and
+  the report has no place in it.
 - A user with an editor or admin token can call the route where geodukt is
   reachable. In the platform stack nginx proxies only `/api/pipeline/runs`,
   so there the route is internal.
@@ -449,7 +453,7 @@ significant, and its sign and size there.
 Phase 3, OLS and GWR from the chat, on up to 20,000 features.
 
 - [x] The `parallel` feature.
-- [ ] `ols` and `gwr` on `POST /statistics`, with their limits set from a
+- [x] `ols` and `gwr` on `POST /statistics`, with their limits set from a
       timing run at 20,000 features and 11 columns on the build machine.
 - [ ] geolang's `regression` tool, its scope, its sweep sample, the prompt
       and two eval tasks.
@@ -621,13 +625,13 @@ ViewTopia, Playwright under `playwright.panels.config.js`:
 geodukt and geolang:
 
 - [x] `POST /statistics` with four points returns Moran's I 0.6. A viewer
-      token gets 403, 50,001 features get 400 with the limit, a body of 5 MB
+      token gets 403, 50,001 features get 400 with the limit, a body of 15 MB
       is accepted, and a request behind a long run gets 503.
 - [x] `spatial_autocorrelation` on a polygon GeoPackage against a stub geodukt
       sends centroids and only the chosen column, writes every row with the
       source columns kept, and returns the `shade_by` column. A column that is
       not in the file is an error with the column list.
-- [ ] `POST /statistics` with the Georgia request returns AICc 896.462831 for
+- [x] `POST /statistics` with the Georgia request returns AICc 896.462831 for
       planar adaptive bisquare at 90. 20,001 features get 400 with the limit.
 - [ ] `regression` on a Georgia GeoPackage against a stub geodukt sends
       centroids and only the chosen columns, writes 159 rows with the source
