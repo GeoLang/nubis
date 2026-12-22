@@ -240,13 +240,13 @@ a small bandwidth skips most of the multiplications.
 
 At most 10 explanatory columns after categories are expanded, in both. The
 GWR limit on the route is a starting value. The other limits are measured:
-20,000 features in wasm take 1.8 s for OLS with 10 columns, and 50,000 on the route
-take 1.9 s with 8 neighbours and 9.8 s with 380, the most the pair limit
-allows. A GWR search over 5,000 features with 10 columns takes up to 24.0 s in
-wasm under node on the build machine, for a fixed Gaussian kernel by cross
-validation, and 3.4 s with the default kernel. The measurement in Parts sets
-them so that the slowest allowed run stays under 30 s in the toolbox and 120 s on the
-route. Over the limit is an error with the count and the limit, never a
+20,000 features in wasm take 1.8 s for OLS with 10 columns, and 50,000 on the
+route take 1.9 s with 8 neighbours and 9.8 s with 380, the most the pair limit
+allows. A GWR search over 5,000 features with 10 columns takes 16.3 s in chromium
+on the build machine for an adaptive Gaussian kernel, and 27.0 s for a fixed
+Gaussian kernel by cross validation, the slowest setting. The measurement in
+Parts sets them so that the slowest allowed run stays under 30 s in the
+toolbox and 120 s on the route. Over the limit is an error with the count and the limit, never a
 sample of the rows. For comparison, Li and others gave about 15,000 features
 as the most that open source GWR software could fit on a desktop in 2019
 ([FastGWR](https://par.nsf.gov/biblio/10089658-fast-geographically-weighted-regression-fastgwr-scalable-algorithm-investigate-spatial-process-heterogeneity-millions-observations)).
@@ -356,19 +356,19 @@ pub fn wasm_run_statistics(request_json: &str) -> Result<String, JsError>;
   `value`. The field pickers leave out the style keys that `applySymbology`
   adds.
 - `engine.ts`: `ToolOutput` of kind `features` gets an optional `statistics`
-  report, so batch steps and "Last result" work with no change. Moran's I
-  returns its input features with a report.
+  with the report and the result column names, so batch steps and "Last
+  result" work with no change. Moran's I returns its input features with a report.
 - `StatisticsReportView.tsx`: the report under the result with
   the coefficient table and the diagnostics. Each failed check is one
   sentence, for example "Residuals are clustered (Moran's I 0.075,
   p 0.013). A variable is missing, or the relationship changes across the
-  area." The sentence ends with "Try GWR." once that tool exists.
+  area. Try GWR."
 
 Drawing the result:
 
 - "Add as layer" adds one layer, shaded by the column in a "Shade by" picker.
-  For GWR the picker starts at the first `gwr_significant_<name>` with two or
-  more values, else at `gwr_standardized_residual`. For OLS it starts at
+  For GWR the picker starts at the first `gwr_significant_<name>` of an
+  explanatory variable with two or more values, else at `gwr_standardized_residual`. For OLS it starts at
   `ols_standardized_residual`.
 - The layer colour is gray, `#9ca3af`. A feature with null in the shaded
   column keeps the layer colour, so places where the coefficient is not
@@ -442,8 +442,8 @@ significant, and its sign and size there.
       rejections above.
 - [x] The corrected critical t, local R², local condition number and VIF, and
       residual Moran's I.
-- [ ] The `gwr` tool, its parameters and its report.
-- [ ] The toolbox limit set from the measurement in `statistics.spec.js`.
+- [x] The `gwr` tool, its parameters and its report.
+- [x] The toolbox limit set from the measurement in `statistics.spec.js`.
 
 Phase 3, OLS and GWR from the chat, on up to 20,000 features.
 
@@ -601,7 +601,7 @@ ViewTopia, vitest:
 - [x] `tests/unit/toolbox-panel.test.tsx`: the report lists each variable and
       each failed check, "Shade by" starts at the standardized residual, and
       the added layer has its colours.
-- [ ] The same three files for GWR: AICc 896.702096 at 90, and "Shade by"
+- [x] The same three files for GWR: AICc 896.702096 at 90, and "Shade by"
       starts at the first significant column with two values.
 
 ViewTopia, Playwright under `playwright.panels.config.js`:
@@ -610,12 +610,12 @@ ViewTopia, Playwright under `playwright.panels.config.js`:
       three autocorrelation tools from the panel, reads the numbers in the
       report, adds the layers, and reads the colours MapLibre draws: red for
       the largest residual, the LISA colours, and gray for county 13001.
-- [ ] The same spec runs GWR with an entered bandwidth of 90, reads "896.70"
+- [x] The same spec runs GWR with an entered bandwidth of 90, reads "896.70"
       in the report, adds the layer, and reads gray for county 13001 and a
       `viridis` colour for a significant county, shaded by
       `gwr_significant_PctPov`.
-- [ ] The same spec times a Gaussian search over 5,000 generated points and 10
-      variables, attaches the time, and fails at 30 s.
+- [x] The same spec times an adaptive Gaussian search over 5,000 generated
+      points and 10 variables, attaches the time, and fails at 30 s.
 
 geodukt and geolang:
 
