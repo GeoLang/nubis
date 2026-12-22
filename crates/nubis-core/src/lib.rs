@@ -17,9 +17,7 @@ pub use classification::Classification;
 pub use cloud::{Point3, PointCloud};
 pub use error::Error;
 pub use filter::{PmfParams, ground_filter_pmf, ground_filter_simple, thin_random, thin_voxel};
-pub use geostatistics::{
-    VariogramBin, VariogramModel, empirical_variogram, getis_ord_gi_star, ordinary_kriging,
-};
+pub use geostatistics::{VariogramBin, VariogramModel, empirical_variogram, ordinary_kriging};
 pub use interpolation::{
     GridWindow, InterpolatedGrid, idw_interpolation, idw_window, statistical_outlier_removal,
 };

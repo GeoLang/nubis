@@ -1,9 +1,7 @@
 //! Variogram and ordinary kriging numerics, checked against values worked out by hand
 //! and against the invariants kriging is supposed to hold.
 
-use nubis_core::{
-    Point3, PointCloud, VariogramModel, empirical_variogram, getis_ord_gi_star, ordinary_kriging,
-};
+use nubis_core::{Point3, PointCloud, VariogramModel, empirical_variogram, ordinary_kriging};
 
 fn cloud(points: Vec<Point3>) -> PointCloud {
     PointCloud::from_points(points)
@@ -324,37 +322,4 @@ fn kriging_respects_the_search_radius() {
         "corner cell was {}",
         grid.data[0]
     );
-}
-
-// ── spatial statistics ────────────────────────────────────────────────────
-
-#[test]
-fn getis_ord_scores_hot_and_cold_clusters_with_opposite_signs() {
-    let mut points = Vec::new();
-    for i in 0..5 {
-        for j in 0..5 {
-            points.push(Point3::new(i as f64 * 0.5, j as f64 * 0.5, 100.0));
-        }
-    }
-    for i in 0..5 {
-        for j in 0..5 {
-            points.push(Point3::new(20.0 + i as f64 * 0.5, j as f64 * 0.5, 1.0));
-        }
-    }
-    let c = cloud(points);
-    let scores = getis_ord_gi_star(&c, 2.0);
-
-    assert_eq!(scores.len(), c.len());
-    assert!(scores[0] > 0.0, "hot cluster should be positive");
-    assert!(
-        *scores.last().unwrap() < 0.0,
-        "cold cluster should be negative"
-    );
-}
-
-#[test]
-fn getis_ord_of_a_constant_field_is_all_zero() {
-    let points: Vec<Point3> = (0..8).map(|i| Point3::new(i as f64, 0.0, 3.0)).collect();
-    let scores = getis_ord_gi_star(&cloud(points), 2.0);
-    assert!(scores.iter().all(|s| *s == 0.0));
 }

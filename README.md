@@ -18,7 +18,8 @@ Point cloud processing engine for the GeoLang GIS stack.
 - **Normal estimation**: `estimate_normals` fits a plane to each point's k nearest neighbours, found by brute-force search
 - **Statistical outlier removal**: `statistical_outlier_removal` drops points whose mean distance to their k nearest neighbours is more than a multiple of the standard deviation above the average, also by brute-force search
 - **Spatial indexing**: `Octree` with radius queries, a configurable leaf size and subdivision capped at depth 20
-- **Geostatistics**: empirical variograms, spherical, exponential and gaussian models (only the spherical one has a fitter, `VariogramModel::fit_spherical`), ordinary kriging onto a grid, Getis-Ord Gi* scores
+- **Geostatistics**: empirical variograms, spherical, exponential and gaussian models (only the spherical one has a fitter, `VariogramModel::fit_spherical`), ordinary kriging onto a grid
+- **Feature statistics**: `nubis-statistics` fits ordinary least squares and computes Moran's I, local Moran's I (LISA) and Getis-Ord Gi* over a table of features. See [Feature statistics](#feature-statistics)
 
 ## Usage
 
@@ -117,6 +118,34 @@ Limits worth knowing:
 - `write_las` and `nubis demo` use a 0.001 scale, so a cloud spanning more than about
   4295 km on any axis is rejected rather than written with saturated coordinates.
 - A CRS stored in an extended variable length record of a LAS 1.4 file is not copied.
+
+## Feature statistics
+
+`nubis_statistics::run` takes one request and a limit on the number of features. The types
+read and write JSON, and `nubis-statistics-wasm` exports the same function to JavaScript as
+`runStatistics(requestJson)`, with a limit of 20,000 features.
+
+```json
+{
+  "method": "ols",
+  "locations": { "coordinates": [[-82.28, 31.75], null], "distance": "great_circle" },
+  "neighbours": { "nearest": 8 },
+  "dependent": { "name": "PctBach", "numbers": [8.2, 6.4] },
+  "explanatory": [
+    { "name": "PctPov", "numbers": [19.9, null] },
+    { "name": "zone", "categories": ["north", "south"] }
+  ]
+}
+```
+
+- `method` is `ols`, `morans_i`, `local_morans_i` or `getis_ord_gi_star`. The last three take
+  one `value` column in place of `dependent` and `explanatory`.
+- `distance` is `great_circle` for longitude and latitude, or `planar`. `neighbours` is
+  `{"nearest": count}` or `{"within": distance}`, in meters for `great_circle`.
+- The response has `columns`, each with one value or null per input feature, and `report`.
+  A feature with a missing location or value is left out and has null in every column.
+- `local_moran_class` and `gi_star_significant_z` have a value only where the feature is
+  significant at 0.05 after the Benjamini-Hochberg correction.
 
 ## License
 

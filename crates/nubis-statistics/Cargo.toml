@@ -1,0 +1,17 @@
+[package]
+name = "nubis-statistics"
+description = "Regression and spatial autocorrelation over a table of features"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.89"
+
+[dependencies]
+nalgebra = "0.35"
+serde = { version = "1", features = ["derive"] }
+statrs = { version = "0.19", default-features = false, features = ["std"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

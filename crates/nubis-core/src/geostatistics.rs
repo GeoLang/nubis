@@ -3,7 +3,6 @@
 //! Implements:
 //! - Variogram modeling (empirical variogram, spherical/exponential/gaussian models)
 //! - Ordinary kriging interpolation
-//! - Getis-Ord Gi* hot spot analysis
 
 use crate::cloud::{Point3, PointCloud};
 use crate::interpolation::InterpolatedGrid;
@@ -223,58 +222,6 @@ pub fn ordinary_kriging(
     }
 }
 
-/// Getis-Ord Gi* hot spot statistic for each point.
-///
-/// Returns a vector of z-scores, one per point.
-/// - High positive z-scores indicate hot spots (clusters of high values)
-/// - High negative z-scores indicate cold spots (clusters of low values)
-/// - |z| > 1.96 is significant at 95%, > 2.58 at 99%
-pub fn getis_ord_gi_star(cloud: &PointCloud, bandwidth: f64) -> Vec<f64> {
-    let points = cloud.points();
-    let n = points.len();
-
-    if n < 2 {
-        return vec![0.0; n];
-    }
-
-    let x_bar: f64 = points.iter().map(|p| p.z).sum::<f64>() / n as f64;
-    let s: f64 =
-        (points.iter().map(|p| p.z.powi(2)).sum::<f64>() / n as f64 - x_bar.powi(2)).sqrt();
-
-    if s == 0.0 {
-        return vec![0.0; n];
-    }
-
-    let mut z_scores = Vec::with_capacity(n);
-
-    for i in 0..n {
-        let mut w_sum = 0.0;
-        let mut w_x_sum = 0.0;
-        let mut w2_sum = 0.0;
-
-        for j in 0..n {
-            let dist = points[i].distance_2d(&points[j]);
-            let w = if dist <= bandwidth { 1.0 } else { 0.0 };
-            w_sum += w;
-            w_x_sum += w * points[j].z;
-            w2_sum += w * w;
-        }
-
-        let nf = n as f64;
-        let numerator = w_x_sum - x_bar * w_sum;
-        let denominator = s * ((nf * w2_sum - w_sum * w_sum) / (nf - 1.0)).sqrt();
-
-        let z = if denominator > 0.0 {
-            numerator / denominator
-        } else {
-            0.0
-        };
-        z_scores.push(z);
-    }
-
-    z_scores
-}
-
 /// Gaussian elimination for solving Ax = b.
 fn solve_linear_system(a: &mut [f64], b: &mut [f64], n: usize) -> Option<Vec<f64>> {
     // Forward elimination with partial pivoting
@@ -429,35 +376,6 @@ mod tests {
         // At least some cells should be interpolated
         let valid_count = grid.data.iter().filter(|v| !v.is_nan()).count();
         assert!(valid_count > 0);
-    }
-
-    #[test]
-    fn getis_ord_returns_scores() {
-        let cloud = test_cloud();
-        let scores = getis_ord_gi_star(&cloud, 2.0);
-        assert_eq!(scores.len(), cloud.len());
-    }
-
-    #[test]
-    fn getis_ord_hot_spot() {
-        // Point with high value surrounded by high values should have positive z
-        let mut points = Vec::new();
-        // Cluster of high values at origin
-        for i in 0..5 {
-            for j in 0..5 {
-                points.push(Point3::new(i as f64 * 0.5, j as f64 * 0.5, 100.0));
-            }
-        }
-        // Some low values far away
-        for i in 0..5 {
-            points.push(Point3::new(10.0 + i as f64, 10.0, 1.0));
-        }
-        let cloud = PointCloud::from_points(points);
-        let scores = getis_ord_gi_star(&cloud, 3.0);
-        // First point (in high cluster) should have positive z-score
-        assert!(scores[0] > 0.0);
-        // Last point (in low cluster) should have negative z-score
-        assert!(*scores.last().unwrap() < 0.0);
     }
 
     #[test]

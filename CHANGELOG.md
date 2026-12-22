@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- 2026-12-22: `nubis-statistics` fits ordinary least squares with its diagnostics and
+  computes Moran's I, local Moran's I (LISA) and Getis-Ord Gi* over a table of features,
+  and `nubis-statistics-wasm` exports it to JavaScript. `getis_ord_gi_star` is removed from
+  `nubis-core`, it used the height of a point cloud as the value and nothing called it.
+
 ### Fixed
 
 - 2026-12-17: every `nubis` command that writes a LAS file rounded longitude and latitude
