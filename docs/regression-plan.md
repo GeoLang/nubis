@@ -455,8 +455,9 @@ Phase 3, OLS and GWR from the chat, on up to 20,000 features.
 - [x] The `parallel` feature.
 - [x] `ols` and `gwr` on `POST /statistics`, with their limits set from a
       timing run at 20,000 features and 11 columns on the build machine.
-- [ ] geolang's `regression` tool, its scope, its sweep sample, the prompt
-      and two eval tasks.
+- [x] geolang's `regression` tool, its scope, its sweep sample and the prompt.
+- [ ] Two eval tasks, written in `test_nl_evals.py` and not yet run against a
+      model.
 
 Phase 4, Moran's I, LISA and hot spots of a value, in the toolbox and the
 chat.
@@ -633,7 +634,7 @@ geodukt and geolang:
       not in the file is an error with the column list.
 - [x] `POST /statistics` with the Georgia request returns AICc 896.462831 for
       planar adaptive bisquare at 90. 20,001 features get 400 with the limit.
-- [ ] `regression` on a Georgia GeoPackage against a stub geodukt sends
+- [x] `regression` on a Georgia GeoPackage against a stub geodukt sends
       centroids and only the chosen columns, writes 159 rows with the source
       columns kept, and returns the critical t and the `shade_by` column.
 - [ ] Two eval tasks: "does poverty explain education the same way across
