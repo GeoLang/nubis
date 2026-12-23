@@ -8,4 +8,5 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+las = { version = "0.11.3", features = ["laz"] }
 thiserror = "2"

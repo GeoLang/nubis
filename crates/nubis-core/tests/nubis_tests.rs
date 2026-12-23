@@ -69,14 +69,6 @@ fn test_pointcloud_new_is_empty() {
 }
 
 #[test]
-fn test_pointcloud_push() {
-    let mut cloud = PointCloud::new();
-    cloud.push(Point3::new(1.0, 2.0, 3.0));
-    assert_eq!(cloud.len(), 1);
-    assert!(!cloud.is_empty());
-}
-
-#[test]
 fn test_pointcloud_from_points() {
     let points = vec![
         Point3::new(0.0, 0.0, 0.0),

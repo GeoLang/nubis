@@ -1,4 +1,5 @@
 use crate::Classification;
+use crate::io::LasRecords;
 
 /// A 3D point with optional classification and intensity.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,19 +46,40 @@ impl Point3 {
 #[derive(Debug, Clone)]
 pub struct PointCloud {
     points: Vec<Point3>,
+    las_records: Option<LasRecords>,
 }
 
 impl PointCloud {
     pub fn new() -> Self {
-        Self { points: Vec::new() }
+        Self::from_points(Vec::new())
     }
 
     pub fn from_points(points: Vec<Point3>) -> Self {
-        Self { points }
+        Self {
+            points,
+            las_records: None,
+        }
     }
 
-    pub fn push(&mut self, point: Point3) {
-        self.points.push(point);
+    pub(crate) fn from_las(points: Vec<Point3>, las_records: LasRecords) -> Self {
+        Self {
+            points,
+            las_records: Some(las_records),
+        }
+    }
+
+    pub(crate) fn las_records(&self) -> Option<&LasRecords> {
+        self.las_records.as_ref()
+    }
+
+    pub fn select(&self, indices: &[usize]) -> Self {
+        Self {
+            points: indices.iter().map(|&index| self.points[index]).collect(),
+            las_records: self
+                .las_records
+                .as_ref()
+                .map(|records| records.select(indices)),
+        }
     }
 
     pub fn len(&self) -> usize {

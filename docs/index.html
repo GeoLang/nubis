@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nubis: Point Cloud Processing Engine</title>
-<meta name="description" content="Point cloud processing engine: LAS reading and writing, ground filtering, thinning, spatial indexing, gridding, and geostatistics, with a nubis command line tool over the same library.">
+<meta name="description" content="Point cloud processing engine: LAS and LAZ reading and writing, ground filtering, thinning, spatial indexing, gridding, and geostatistics, with a nubis command line tool over the same library.">
 <link rel="stylesheet" href="/assets/geolang-pages.css">
 </head>
 <body>
@@ -25,7 +25,7 @@
 <section class="hero">
     <div class="hero-content container">
         <h1><span>Nubis</span></h1>
-        <p class="hero-sub">Point cloud processing engine: LAS reading and writing, ground filtering, thinning, spatial indexing, gridding, and geostatistics, with a <code>nubis</code> command line tool over the same library.</p>
+        <p class="hero-sub">Point cloud processing engine: LAS and LAZ reading and writing, ground filtering, thinning, spatial indexing, gridding, and geostatistics, with a <code>nubis</code> command line tool over the same library.</p>
         <div class="hero-actions">
             <a class="btn btn-accent" href="#quickstart">Quick start</a>
             <a class="btn" href="https://github.com/GeoLang/nubis#usage">Quick Start</a>
@@ -84,13 +84,13 @@
 </ul>
 </div>
 <div class="card">
-<h3>LAS Files</h3>
+<h3>LAS and LAZ Files</h3>
 <ul>
-<li>Reads point record formats 0 to 3, keeping XYZ, intensity and class</li>
-<li>Writes format 0 with the scale, offset and CRS of the input file</li>
+<li>Reads point formats 0 to 10</li>
+<li>Writes the point format, scale, offset and CRS of the input file</li>
 <li>Header parsing over any reader</li>
 <li>Class codes the enum does not name keep their value</li>
-<li>GPS time and RGB are not read</li>
+<li>GPS time, RGB, return numbers and extra bytes are written back unchanged</li>
 </ul>
 </div>
 <div class="card">
@@ -98,7 +98,7 @@
 <ul>
 <li>Inverse distance weighting over the cloud bounds</li>
 <li>Inverse distance weighting over a caller-chosen window, for tiles</li>
-<li>Ordinary kriging with a fitted spherical variogram</li>
+<li>Ordinary kriging with a fitted variogram</li>
 <li>Esri ASCII grid output with values on the nodes</li>
 </ul>
 </div>
@@ -106,7 +106,7 @@
 <h3>Geostatistics</h3>
 <ul>
 <li>Empirical variograms</li>
-<li>Spherical, exponential and gaussian models, fitting for spherical only</li>
+<li>Spherical, exponential and gaussian models, each fitted by weighted least squares</li>
 </ul>
 </div>
 <div class="card">
@@ -136,8 +136,8 @@
 <h2>Quick Start</h2>
 <pre><code>use nubis_core::{Octree, ground_filter_simple, read_las};
 
-let mut file = std::fs::File::open("scan.las").unwrap();
-let mut cloud = read_las(&amp;mut file).unwrap();
+let file = std::fs::File::open("scan.laz").unwrap();
+let mut cloud = read_las(std::io::BufReader::new(file)).unwrap();
 ground_filter_simple(&amp;mut cloud, 2.0, 0.5);
 
 let tree = Octree::build(cloud.points(), 64);

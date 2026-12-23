@@ -21,6 +21,7 @@ pub use geostatistics::{VariogramBin, VariogramModel, empirical_variogram, ordin
 pub use interpolation::{
     GridWindow, InterpolatedGrid, idw_interpolation, idw_window, statistical_outlier_removal,
 };
-pub use io::{CloudStats, LasEncoding, LasHeader, read_las, write_las, write_las_encoded};
+pub use io::{CloudStats, read_las, read_las_with_records, write_las, write_laz};
+pub use las::Header as LasHeader;
 pub use normals::estimate_normals;
 pub use octree::Octree;

@@ -92,45 +92,123 @@ impl VariogramModel {
         }
     }
 
-    /// Fit a spherical model to empirical variogram bins.
-    ///
-    /// Estimates the parameters directly from the bin extremes rather than by
-    /// least squares: nugget is half the smallest semivariance, sill is the
-    /// largest minus the nugget, and range is the first lag reaching 95% of it.
-    /// Noisy short lags can therefore pull the range far too low.
     pub fn fit_spherical(bins: &[VariogramBin]) -> Self {
-        if bins.is_empty() {
-            return VariogramModel::Spherical {
-                nugget: 0.0,
-                sill: 1.0,
-                range: 1.0,
-            };
-        }
-
-        // Estimate parameters from empirical data
-        let max_sv = bins.iter().map(|b| b.semivariance).fold(0.0f64, f64::max);
-        let min_sv = bins
-            .iter()
-            .map(|b| b.semivariance)
-            .fold(f64::INFINITY, f64::min);
-
-        let nugget = min_sv * 0.5;
-        let sill = max_sv - nugget;
-
-        // Estimate range as the lag where semivariance first reaches ~95% of sill
-        let threshold = nugget + sill * 0.95;
-        let range = bins
-            .iter()
-            .find(|b| b.semivariance >= threshold)
-            .map(|b| b.lag)
-            .unwrap_or(bins.last().map(|b| b.lag).unwrap_or(1.0));
-
-        VariogramModel::Spherical {
+        fit_least_squares(bins, |nugget, sill, range| VariogramModel::Spherical {
             nugget,
             sill,
             range,
+        })
+    }
+
+    pub fn fit_exponential(bins: &[VariogramBin]) -> Self {
+        fit_least_squares(bins, |nugget, sill, range| VariogramModel::Exponential {
+            nugget,
+            sill,
+            range,
+        })
+    }
+
+    pub fn fit_gaussian(bins: &[VariogramBin]) -> Self {
+        fit_least_squares(bins, |nugget, sill, range| VariogramModel::Gaussian {
+            nugget,
+            sill,
+            range,
+        })
+    }
+}
+
+const RANGE_CANDIDATES: usize = 200;
+const LONGEST_RANGE_IN_LAGS: f64 = 10.0;
+const GOLDEN_SECTION_STEPS: usize = 60;
+
+fn fit_least_squares(
+    bins: &[VariogramBin],
+    model: fn(f64, f64, f64) -> VariogramModel,
+) -> VariogramModel {
+    let (Some(first), Some(last)) = (bins.first(), bins.last()) else {
+        return model(0.0, 1.0, 1.0);
+    };
+
+    let growth =
+        (LONGEST_RANGE_IN_LAGS * last.lag / first.lag).powf(1.0 / (RANGE_CANDIDATES - 1) as f64);
+    let candidate = |index: usize| first.lag * growth.powi(index as i32);
+    let error_at = |range: f64| fit_at_range(bins, model, range).squared_error;
+    let best = (0..RANGE_CANDIDATES)
+        .min_by(|&a, &b| error_at(candidate(a)).total_cmp(&error_at(candidate(b))))
+        .expect("there is at least one candidate");
+
+    let mut low = candidate(best.saturating_sub(1));
+    let mut high = candidate((best + 1).min(RANGE_CANDIDATES - 1));
+    let golden = (5f64.sqrt() - 1.0) / 2.0;
+    for _ in 0..GOLDEN_SECTION_STEPS {
+        let width = golden * (high - low);
+        if error_at(high - width) <= error_at(low + width) {
+            high = low + width;
+        } else {
+            low = high - width;
         }
     }
+
+    let range = (low + high) / 2.0;
+    let FitAtRange { nugget, sill, .. } = fit_at_range(bins, model, range);
+    model(nugget, sill, range)
+}
+
+struct FitAtRange {
+    nugget: f64,
+    sill: f64,
+    squared_error: f64,
+}
+
+fn fit_at_range(
+    bins: &[VariogramBin],
+    model: fn(f64, f64, f64) -> VariogramModel,
+    range: f64,
+) -> FitAtRange {
+    let unit_model = model(0.0, 1.0, range);
+    let weight = |bin: &VariogramBin| bin.count as f64 / (bin.lag * bin.lag);
+
+    let mut weights = 0.0;
+    let mut rises = 0.0;
+    let mut squared_rises = 0.0;
+    let mut semivariances = 0.0;
+    let mut products = 0.0;
+    for bin in bins {
+        let rise = unit_model.evaluate(bin.lag);
+        weights += weight(bin);
+        rises += weight(bin) * rise;
+        squared_rises += weight(bin) * rise * rise;
+        semivariances += weight(bin) * bin.semivariance;
+        products += weight(bin) * rise * bin.semivariance;
+    }
+
+    let fit = |nugget: f64, sill: f64| {
+        let fitted = model(nugget, sill, range);
+        FitAtRange {
+            nugget,
+            sill,
+            squared_error: bins
+                .iter()
+                .map(|bin| weight(bin) * (bin.semivariance - fitted.evaluate(bin.lag)).powi(2))
+                .sum(),
+        }
+    };
+    let determinant = weights * squared_rises - rises * rises;
+    let sill_only = fit(0.0, products / squared_rises);
+    let nugget_only = fit(semivariances / weights, 0.0);
+    let both = fit(
+        (squared_rises * semivariances - rises * products) / determinant,
+        (weights * products - rises * semivariances) / determinant,
+    );
+
+    let mut best = nugget_only;
+    for candidate in [sill_only, both] {
+        let is_valid = candidate.nugget >= 0.0 && candidate.sill >= 0.0;
+        if is_valid && candidate.squared_error < best.squared_error {
+            best = candidate;
+        }
+    }
+    best
 }
 
 /// Ordinary kriging interpolation.

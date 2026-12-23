@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- 2026-12-23: nubis reads LAZ and point formats 6 to 10, and writes LAZ when the output name
+  ends in `.laz`. `write_laz` does the same from the library.
+- 2026-12-23: `VariogramModel::fit_exponential` and `fit_gaussian`, `--model` on
+  `nubis variogram` and `--variogram-model` on `nubis interpolate-to-grid`.
 - 2026-12-22: `nubis-statistics` has a `parallel` feature that fits geographically weighted
   regression on every core with rayon. The results are the same bit for bit.
 - 2026-12-22: `nubis-statistics` fits geographically weighted regression with the method
@@ -19,6 +23,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- 2026-12-23: a CRS in an extended record of a LAS 1.4 file is kept.
+- 2026-12-23: points with no source file are written as return 1 of 1. The byte said 1 of 2.
 - 2026-12-23: a `nearest` count that gives over 20 million pairs is refused before the
   search, which could take minutes.
 - 2026-12-17: every `nubis` command that writes a LAS file rounded longitude and latitude
@@ -32,11 +38,20 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- 2026-12-23: `PointCloud::push`, which nothing called.
 - 2026-12-17: `morans_i`. Its z-score was close to 0 for any input, so clustered data never
   came out as significant.
 
 ### Changed
 
+- 2026-12-23: a rewritten LAS file keeps its point format and whole point records: GPS time,
+  RGB, return numbers, flags and extra bytes. It was written as format 0 with none of them.
+  `read_las_with_records` replaces `LasEncoding` and `write_las_encoded`.
+- 2026-12-23: `fit_spherical` is a weighted least squares fit, so its parameters and kriged
+  grids differ from before.
+- 2026-12-23: `read_las` takes the reader by value, and `LasHeader` is the header type of the
+  `las` crate.
+- 2026-12-23: `nubis-core` and `nubis-cli` need Rust 1.88.
 - 2026-11-04: CI and the release workflow call the reusable workflows in
   `GeoLang/.github`. The `nubis-<target>.tar.gz` archives are unchanged.
 - 2026-09-16: docs match the code. `thin_random` is described as the even index

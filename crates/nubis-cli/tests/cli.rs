@@ -43,8 +43,7 @@ fn fixture(dir: &TempDir, name: &str, cloud: &PointCloud) -> PathBuf {
 }
 
 fn load(path: &Path) -> PointCloud {
-    let mut reader = BufReader::new(File::open(path).unwrap());
-    read_las(&mut reader).unwrap()
+    read_las(BufReader::new(File::open(path).unwrap())).unwrap()
 }
 
 fn s(path: &Path) -> &str {
@@ -830,14 +829,14 @@ fn truncated_point_data_fails() {
 fn unsupported_point_format_fails() {
     let dir = tempdir().unwrap();
     let input = fixture(&dir, "terrain.las", &terrain());
-    let bad = dir.path().join("fmt6.las");
+    let bad = dir.path().join("fmt11.las");
 
     let mut bytes = std::fs::read(&input).unwrap();
-    bytes[104] = 6;
+    bytes[104] = 11;
     std::fs::write(&bad, &bytes).unwrap();
 
     let err = run_err(&["info", "--input", s(&bad)]);
-    assert!(err.contains("unsupported point format"), "{err}");
+    assert!(err.contains("invalid format number: 11"), "{err}");
 }
 
 #[test]
@@ -962,4 +961,68 @@ fn thin_keeps_the_coordinates_and_crs_of_a_lon_lat_file() {
     }
     let written = std::fs::read(&output).unwrap();
     assert_eq!(written[227..227 + record.len()], record[..]);
+}
+
+#[test]
+fn a_laz_file_is_read_edited_and_written() {
+    let dir = tempdir().unwrap();
+    let raw = dir.path().join("raw.laz");
+    let thinned = dir.path().join("thinned.LAZ");
+    run_ok(&["demo", "--output", s(&raw), "--count", "2000"]);
+    let uncompressed = dir.path().join("raw.las");
+    run_ok(&["demo", "--output", s(&uncompressed), "--count", "2000"]);
+    let size = |path: &Path| std::fs::metadata(path).unwrap().len();
+    assert!(size(&raw) < size(&uncompressed) / 2);
+    assert_eq!(load(&raw).points(), load(&uncompressed).points());
+
+    run_ok(&[
+        "thin",
+        "--input",
+        s(&raw),
+        "--output",
+        s(&thinned),
+        "--method",
+        "random",
+        "--fraction",
+        "0.25",
+    ]);
+
+    let out = run_ok(&["info", "--input", s(&thinned)]);
+    assert!(
+        out.contains("LAS 1.2, point format 0, LAZ compressed"),
+        "{out}"
+    );
+    assert!(out.contains("Points: 500"), "{out}");
+}
+
+#[test]
+fn every_variogram_model_can_be_fitted_and_kriged_with() {
+    let dir = tempdir().unwrap();
+    let input = fixture(&dir, "terrain.las", &terrain());
+    let mut grids = Vec::new();
+    for model in ["spherical", "exponential", "gaussian"] {
+        let out = run_ok(&["variogram", "--input", s(&input), "--model", model]);
+        assert!(out.contains(&format!("Fitted {model}:")), "{out}");
+
+        let output = dir.path().join(format!("{model}.asc"));
+        let out = run_ok(&[
+            "interpolate-to-grid",
+            "--input",
+            s(&input),
+            "--output",
+            s(&output),
+            "--method",
+            "kriging",
+            "--search-radius",
+            "6.0",
+            "--cell-size",
+            "0.7",
+            "--variogram-model",
+            model,
+        ]);
+        assert!(out.contains(&format!("Variogram: {model} ")), "{out}");
+        grids.push(std::fs::read_to_string(&output).unwrap());
+    }
+    assert_ne!(grids[0], grids[1]);
+    assert_ne!(grids[1], grids[2]);
 }

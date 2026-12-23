@@ -9,7 +9,7 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/GeoLang/nubis"
 authors = ["GeoLang <tiletopia@proton.me>"]
 description = "Point cloud processing, filtering, and classification"
-rust-version = "1.85"
+rust-version = "1.88"
 
 [workspace.dependencies]
 nubis-core = { path = "crates/nubis-core" }

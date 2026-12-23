@@ -1,6 +1,6 @@
 /// LAS point classification codes (ASPRS standard).
 ///
-/// Point formats 0-5 store the class in 5 bits, so codes run 0-31. Codes with no
+/// Point formats 0-5 store codes 0-31, formats 6-10 store codes 0-255. Codes with no
 /// name here are carried in `Other` so they survive a read/write round trip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Classification {

@@ -221,8 +221,8 @@ pub fn thin_random(cloud: &PointCloud, fraction: f64) -> PointCloud {
 
     // an integer stride can only express 1/1, 1/2, 1/3..., which rounds every
     // fraction above a half up to "keep everything", so pick indices instead
-    let points: Vec<Point3> = (0..keep).map(|i| cloud.points()[i * n / keep]).collect();
-    PointCloud::from_points(points)
+    let kept: Vec<usize> = (0..keep).map(|i| i * n / keep).collect();
+    cloud.select(&kept)
 }
 
 /// Voxel thinning: keep one point per voxel of the given size.
@@ -233,19 +233,20 @@ pub fn thin_voxel(cloud: &PointCloud, voxel_size: f64) -> PointCloud {
         return cloud.clone();
     }
 
-    let mut voxels: HashMap<(i64, i64, i64), Point3> = HashMap::new();
-    for p in cloud.points() {
+    let mut voxels: HashMap<(i64, i64, i64), usize> = HashMap::new();
+    for (index, p) in cloud.points().iter().enumerate() {
         let vx = (p.x / voxel_size).floor() as i64;
         let vy = (p.y / voxel_size).floor() as i64;
         let vz = (p.z / voxel_size).floor() as i64;
-        voxels.entry((vx, vy, vz)).or_insert(*p);
+        voxels.entry((vx, vy, vz)).or_insert(index);
     }
 
     // hash order varies between runs, so sort by voxel to keep the output stable
-    let mut kept: Vec<((i64, i64, i64), Point3)> = voxels.into_iter().collect();
+    let mut kept: Vec<((i64, i64, i64), usize)> = voxels.into_iter().collect();
     kept.sort_unstable_by_key(|(voxel, _)| *voxel);
 
-    PointCloud::from_points(kept.into_iter().map(|(_, p)| p).collect())
+    let kept: Vec<usize> = kept.into_iter().map(|(_, index)| index).collect();
+    cloud.select(&kept)
 }
 
 #[cfg(test)]

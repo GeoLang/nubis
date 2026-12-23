@@ -1,4 +1,4 @@
-use crate::{Point3, PointCloud};
+use crate::PointCloud;
 use std::collections::HashMap;
 
 /// Squared distance under which a point counts as sitting on a grid node.
@@ -266,19 +266,14 @@ pub fn statistical_outlier_removal(
     let threshold = global_mean + std_multiplier * global_std;
 
     // Filter points
-    let filtered: Vec<Point3> = points
-        .iter()
-        .zip(mean_distances.iter())
-        .filter(|(_, d)| **d <= threshold)
-        .map(|(p, _)| *p)
-        .collect();
-
-    PointCloud::from_points(filtered)
+    let kept: Vec<usize> = (0..n).filter(|&i| mean_distances[i] <= threshold).collect();
+    cloud.select(&kept)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Point3;
 
     #[test]
     fn test_idw_basic() {

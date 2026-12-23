@@ -1,7 +1,9 @@
 //! Variogram and ordinary kriging numerics, checked against values worked out by hand
 //! and against the invariants kriging is supposed to hold.
 
-use nubis_core::{Point3, PointCloud, VariogramModel, empirical_variogram, ordinary_kriging};
+use nubis_core::{
+    Point3, PointCloud, VariogramBin, VariogramModel, empirical_variogram, ordinary_kriging,
+};
 
 fn cloud(points: Vec<Point3>) -> PointCloud {
     PointCloud::from_points(points)
@@ -110,6 +112,106 @@ fn variogram_excludes_pairs_beyond_the_max_lag() {
 fn variogram_of_a_single_point_has_no_pairs() {
     let c = cloud(vec![Point3::new(0.0, 0.0, 1.0)]);
     assert!(empirical_variogram(&c, 5, 10.0).is_empty());
+}
+
+// log(zinc) of the meuse data set, from gstat 2.1.7 with cutoff 1500 and width 100
+const MEUSE_BINS: [(usize, f64); 15] = [
+    (52, 0.129965935023),
+    (263, 0.209115447021),
+    (381, 0.295162045664),
+    (430, 0.383493805259),
+    (475, 0.441166940884),
+    (503, 0.521238560094),
+    (525, 0.552022339277),
+    (565, 0.615367912381),
+    (535, 0.677004323813),
+    (530, 0.643982387351),
+    (487, 0.690509804258),
+    (483, 0.671029966332),
+    (431, 0.625636005336),
+    (419, 0.634190587183),
+    (427, 0.564530029464),
+];
+
+fn meuse_bins() -> Vec<VariogramBin> {
+    MEUSE_BINS
+        .iter()
+        .enumerate()
+        .map(|(index, &(count, semivariance))| VariogramBin {
+            lag: (index as f64 + 0.5) * 100.0,
+            semivariance,
+            count,
+        })
+        .collect()
+}
+
+fn assert_close(name: &str, got: f64, expected: f64) {
+    assert!(
+        (got / expected - 1.0).abs() < 1e-4,
+        "{name} is {got}, expected {expected}"
+    );
+}
+
+// gstat fit.variogram with fit.method 7, its exponential range times 3
+
+#[test]
+fn the_spherical_fit_matches_gstat() {
+    let VariogramModel::Spherical {
+        nugget,
+        sill,
+        range,
+    } = VariogramModel::fit_spherical(&meuse_bins())
+    else {
+        panic!("not a spherical model")
+    };
+    assert_close("nugget", nugget, 0.0845497229865);
+    assert_close("sill", sill, 0.57110634258);
+    assert_close("range", range, 986.822795559);
+}
+
+#[test]
+fn the_exponential_fit_matches_gstat() {
+    let VariogramModel::Exponential {
+        nugget,
+        sill,
+        range,
+    } = VariogramModel::fit_exponential(&meuse_bins())
+    else {
+        panic!("not an exponential model")
+    };
+    assert_close("nugget", nugget, 0.0663281467827);
+    assert_close("sill", sill, 0.727211617525);
+    assert_close("range", range, 1853.25201761);
+}
+
+// gstat stops at a range of 681.26, where its SSErr is 15% above that of this scipy minimum
+#[test]
+fn the_gaussian_fit_matches_scipy_least_squares() {
+    let VariogramModel::Gaussian {
+        nugget,
+        sill,
+        range,
+    } = VariogramModel::fit_gaussian(&meuse_bins())
+    else {
+        panic!("not a gaussian model")
+    };
+    assert_close("nugget", nugget, 0.133190225);
+    assert_close("sill", sill, 0.502178252);
+    assert_close("range", range, 734.793717);
+}
+
+#[test]
+fn a_fit_never_has_a_negative_nugget() {
+    let mut bins = meuse_bins();
+    for bin in &mut bins {
+        bin.semivariance -= 0.1;
+    }
+    let VariogramModel::Exponential { nugget, sill, .. } = VariogramModel::fit_exponential(&bins)
+    else {
+        panic!("not an exponential model")
+    };
+    assert_eq!(nugget, 0.0);
+    assert!(sill > 0.0);
 }
 
 #[test]

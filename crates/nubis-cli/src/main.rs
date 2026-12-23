@@ -1,13 +1,13 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use nubis_core::{
-    Classification, CloudStats, LasEncoding, LasHeader, PmfParams, Point3, PointCloud,
+    Classification, CloudStats, LasHeader, PmfParams, Point3, PointCloud, VariogramBin,
     VariogramModel, empirical_variogram, ground_filter_pmf, ground_filter_simple,
-    idw_interpolation, ordinary_kriging, read_las, statistical_outlier_removal, thin_random,
-    thin_voxel, write_las_encoded,
+    idw_interpolation, ordinary_kriging, read_las, read_las_with_records,
+    statistical_outlier_removal, thin_random, thin_voxel, write_las, write_laz,
 };
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Seek, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 mod grid;
@@ -23,18 +23,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Summarize a LAS file: header, bounds, statistics, classification counts
+    /// Summarize a LAS or LAZ file: header, bounds, statistics, classification counts
     Info {
-        /// Input LAS file
+        /// Input LAS or LAZ file
         #[arg(long)]
         input: PathBuf,
     },
-    /// Classify ground points and write a new LAS file
+    /// Classify ground points and write a new file
     GroundClassify {
-        /// Input LAS file
+        /// Input LAS or LAZ file
         #[arg(long)]
         input: PathBuf,
-        /// Output LAS file
+        /// Output file, compressed when it ends in .laz
         #[arg(long)]
         output: PathBuf,
         /// Grid cell size
@@ -44,12 +44,12 @@ enum Commands {
         #[arg(long, default_value_t = 0.5)]
         threshold: f64,
     },
-    /// Classify ground points with a progressive morphological filter and write a new LAS file
+    /// Classify ground points with a progressive morphological filter and write a new file
     Pmf {
-        /// Input LAS file
+        /// Input LAS or LAZ file
         #[arg(long)]
         input: PathBuf,
-        /// Output LAS file
+        /// Output file, compressed when it ends in .laz
         #[arg(long)]
         output: PathBuf,
         /// Grid cell size
@@ -68,12 +68,12 @@ enum Commands {
         #[arg(long, default_value_t = PmfParams::default().max_distance)]
         max_distance: f64,
     },
-    /// Decimate a LAS file and write the result
+    /// Decimate a LAS or LAZ file and write the result
     Thin {
-        /// Input LAS file
+        /// Input LAS or LAZ file
         #[arg(long)]
         input: PathBuf,
-        /// Output LAS file
+        /// Output file, compressed when it ends in .laz
         #[arg(long)]
         output: PathBuf,
         /// Thinning method
@@ -86,25 +86,25 @@ enum Commands {
         #[arg(long, default_value_t = 0.5)]
         fraction: f64,
     },
-    /// Keep only points with the given classifications and write a new LAS file
+    /// Keep only points with the given classifications and write a new file
     FilterClass {
-        /// Input LAS file
+        /// Input LAS or LAZ file
         #[arg(long)]
         input: PathBuf,
-        /// Output LAS file
+        /// Output file, compressed when it ends in .laz
         #[arg(long)]
         output: PathBuf,
-        /// Classification to keep: a name like `ground`, or a bare code 0-31
+        /// Classification to keep: a name like `ground`, or a bare code 0-255
         /// for classes without a name. Repeat the flag to keep several.
         #[arg(long = "keep", value_parser = parse_keep, required = true)]
         keep: Vec<Classification>,
     },
-    /// Remove statistical outliers and write a new LAS file
+    /// Remove statistical outliers and write a new file
     OutlierRemoval {
-        /// Input LAS file
+        /// Input LAS or LAZ file
         #[arg(long)]
         input: PathBuf,
-        /// Output LAS file
+        /// Output file, compressed when it ends in .laz
         #[arg(long)]
         output: PathBuf,
         /// Neighbours used for the mean-distance test
@@ -116,9 +116,9 @@ enum Commands {
     },
     /// Interpolate elevations onto a regular grid, written as an Esri ASCII grid
     InterpolateToGrid(InterpolateArgs),
-    /// Compute an empirical variogram and fit a spherical model
+    /// Compute an empirical variogram and fit a model to it
     Variogram {
-        /// Input LAS file
+        /// Input LAS or LAZ file
         #[arg(long)]
         input: PathBuf,
         /// Number of lag bins
@@ -127,10 +127,14 @@ enum Commands {
         /// Largest lag distance, defaults to half the cloud diagonal
         #[arg(long)]
         max_lag: Option<f64>,
+        /// Model to fit. The range is the distance where a spherical model levels off, or
+        /// where an exponential or gaussian one has risen 95% of its sill
+        #[arg(long, value_enum, default_value_t = VariogramShape::Spherical)]
+        model: VariogramShape,
     },
-    /// Write a synthetic terrain LAS file to experiment with
+    /// Write a synthetic terrain file to experiment with
     Demo {
-        /// Output LAS file
+        /// Output file, compressed when it ends in .laz
         #[arg(long)]
         output: PathBuf,
         /// Number of points to generate
@@ -141,7 +145,7 @@ enum Commands {
 
 #[derive(Args)]
 struct InterpolateArgs {
-    /// Input LAS file
+    /// Input LAS or LAZ file
     #[arg(long)]
     input: PathBuf,
     /// Output .asc grid
@@ -165,6 +169,26 @@ struct InterpolateArgs {
     /// Bins used to fit the variogram (kriging)
     #[arg(long, default_value_t = 10)]
     variogram_bins: usize,
+    /// Variogram model to fit (kriging)
+    #[arg(long, value_enum, default_value_t = VariogramShape::Spherical)]
+    variogram_model: VariogramShape,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum VariogramShape {
+    Spherical,
+    Exponential,
+    Gaussian,
+}
+
+impl VariogramShape {
+    fn fit(self, bins: &[VariogramBin]) -> VariogramModel {
+        match self {
+            VariogramShape::Spherical => VariogramModel::fit_spherical(bins),
+            VariogramShape::Exponential => VariogramModel::fit_exponential(bins),
+            VariogramShape::Gaussian => VariogramModel::fit_gaussian(bins),
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -212,20 +236,13 @@ impl From<ClassName> for Classification {
     }
 }
 
-/// a class name, or a bare code 0-31 for classes without a name
 fn parse_keep(s: &str) -> std::result::Result<Classification, String> {
     if let Ok(code) = s.parse::<u8>() {
-        return if code <= 31 {
-            Ok(Classification::from_u8(code))
-        } else {
-            Err(format!(
-                "class code {code} is out of range, LAS classes are 0-31"
-            ))
-        };
+        return Ok(Classification::from_u8(code));
     }
     <ClassName as ValueEnum>::from_str(s, true)
         .map(Classification::from)
-        .map_err(|_| format!("unknown class `{s}`, use a name like `ground` or a code 0-31"))
+        .map_err(|_| format!("unknown class `{s}`, use a name like `ground` or a code 0-255"))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -292,23 +309,28 @@ fn run() -> Result<()> {
             input,
             bins,
             max_lag,
-        } => variogram(&input, bins, max_lag),
+            model,
+        } => variogram(&input, bins, max_lag, model),
         Commands::Demo { output, count } => demo(&output, count),
     }
 }
 
 fn info(input: &Path) -> Result<()> {
-    let mut reader = open(input)?;
-    let header = LasHeader::read(&mut reader).map_err(|e| context(input, e))?;
-    reader.rewind()?;
-    let cloud = read_las(&mut reader).map_err(|e| context(input, e))?;
+    let header = LasHeader::new(open(input)?).map_err(|e| context(input, e))?;
+    let cloud = load_cloud(input)?;
     let stats = CloudStats::from_cloud(&cloud).ok_or("file contains no points")?;
     let centroid = cloud.centroid().ok_or("file contains no points")?;
 
     println!("File: {}", input.display());
+    let compression = if header.point_format().is_compressed {
+        ", LAZ compressed"
+    } else {
+        ""
+    };
     println!(
-        "LAS {}.{}, point format {}",
-        header.version_major, header.version_minor, header.point_format
+        "LAS {}, {}{compression}",
+        header.version(),
+        header.point_format()
     );
     println!("Points: {}", stats.count);
     println!(
@@ -334,24 +356,24 @@ fn info(input: &Path) -> Result<()> {
 }
 
 fn ground_classify(input: &Path, output: &Path, cell_size: f64, threshold: f64) -> Result<()> {
-    let mut cloud = load_cloud(input)?;
+    let mut cloud = load_cloud_to_edit(input)?;
     ground_filter_simple(&mut cloud, cell_size, threshold);
-    write_ground(&cloud, input, output)
+    write_ground(&cloud, output)
 }
 
 fn pmf(input: &Path, output: &Path, params: &PmfParams) -> Result<()> {
-    let mut cloud = load_cloud(input)?;
+    let mut cloud = load_cloud_to_edit(input)?;
     ground_filter_pmf(&mut cloud, params);
-    write_ground(&cloud, input, output)
+    write_ground(&cloud, output)
 }
 
-fn write_ground(cloud: &PointCloud, input: &Path, output: &Path) -> Result<()> {
+fn write_ground(cloud: &PointCloud, output: &Path) -> Result<()> {
     let ground = cloud
         .points()
         .iter()
         .filter(|p| p.classification == Classification::Ground)
         .count();
-    save_cloud_encoded_as(input, cloud, output)?;
+    save_cloud(cloud, output)?;
 
     println!(
         "Ground: {ground}/{} points ({:.1}%)",
@@ -369,7 +391,7 @@ fn thin(
     voxel_size: f64,
     fraction: f64,
 ) -> Result<()> {
-    let cloud = load_cloud(input)?;
+    let cloud = load_cloud_to_edit(input)?;
     let (thinned, label) = match method {
         ThinMethod::Voxel => (
             thin_voxel(&cloud, voxel_size),
@@ -377,7 +399,7 @@ fn thin(
         ),
         ThinMethod::Random => (thin_random(&cloud, fraction), format!("random {fraction}")),
     };
-    save_cloud_encoded_as(input, &thinned, output)?;
+    save_cloud(&thinned, output)?;
 
     println!(
         "Thinned {} -> {} points ({label}, {:.1}% kept)",
@@ -390,17 +412,14 @@ fn thin(
 }
 
 fn filter_class(input: &Path, output: &Path, keep: &[Classification]) -> Result<()> {
-    let cloud = load_cloud(input)?;
+    let cloud = load_cloud_to_edit(input)?;
 
-    let kept: Vec<Point3> = cloud
-        .points()
-        .iter()
-        .filter(|p| keep.contains(&p.classification))
-        .copied()
+    let kept: Vec<usize> = (0..cloud.len())
+        .filter(|&index| keep.contains(&cloud.points()[index].classification))
         .collect();
-    let filtered = PointCloud::from_points(kept);
+    let filtered = cloud.select(&kept);
     let count = filtered.len();
-    save_cloud_encoded_as(input, &filtered, output)?;
+    save_cloud(&filtered, output)?;
 
     println!(
         "Kept {count}/{} points ({:.1}%)",
@@ -417,10 +436,10 @@ fn outlier_removal(
     neighbours: usize,
     std_multiplier: f64,
 ) -> Result<()> {
-    let cloud = load_cloud(input)?;
+    let cloud = load_cloud_to_edit(input)?;
     let cleaned = statistical_outlier_removal(&cloud, neighbours, std_multiplier);
     let removed = cloud.len() - cleaned.len();
-    save_cloud_encoded_as(input, &cleaned, output)?;
+    save_cloud(&cleaned, output)?;
 
     println!(
         "Removed {removed}/{} points, {} kept",
@@ -451,7 +470,7 @@ fn interpolate_to_grid(args: &InterpolateArgs) -> Result<()> {
             if bins.is_empty() {
                 return Err("no point pairs within the search radius, raise it".into());
             }
-            let model = VariogramModel::fit_spherical(&bins);
+            let model = args.variogram_model.fit(&bins);
             let (name, nugget, sill, range) = model_params(&model);
             println!("Variogram: {name} nugget {nugget:.3} sill {sill:.3} range {range:.2}");
             ordinary_kriging(&cloud, &model, args.cell_size, args.search_radius)
@@ -475,7 +494,7 @@ fn interpolate_to_grid(args: &InterpolateArgs) -> Result<()> {
     Ok(())
 }
 
-fn variogram(input: &Path, bins: usize, max_lag: Option<f64>) -> Result<()> {
+fn variogram(input: &Path, bins: usize, max_lag: Option<f64>, shape: VariogramShape) -> Result<()> {
     let cloud = load_cloud(input)?;
     let max_lag = match max_lag {
         Some(lag) => lag,
@@ -499,7 +518,7 @@ fn variogram(input: &Path, bins: usize, max_lag: Option<f64>) -> Result<()> {
         );
     }
 
-    let model = VariogramModel::fit_spherical(&empirical);
+    let model = shape.fit(&empirical);
     let (name, nugget, sill, range) = model_params(&model);
     println!("Fitted {name}: nugget {nugget:.3}, sill {sill:.3}, range {range:.2}");
     Ok(())
@@ -507,7 +526,7 @@ fn variogram(input: &Path, bins: usize, max_lag: Option<f64>) -> Result<()> {
 
 fn demo(output: &Path, count: usize) -> Result<()> {
     let cloud = synthetic_cloud(count);
-    save_cloud(&cloud, &LasEncoding::with_millimetre_scale(&cloud)?, output)?;
+    save_cloud(&cloud, output)?;
     println!(
         "Wrote {} synthetic points to {}",
         cloud.len(),
@@ -575,22 +594,28 @@ fn create(path: &Path) -> Result<BufWriter<File>> {
 }
 
 fn load_cloud(path: &Path) -> Result<PointCloud> {
-    let mut reader = open(path)?;
-    read_las(&mut reader).map_err(|e| context(path, e).into())
+    read_las(open(path)?).map_err(|e| context(path, e).into())
 }
 
-fn save_cloud_encoded_as(source: &Path, cloud: &PointCloud, path: &Path) -> Result<()> {
-    let encoding = LasEncoding::read(&mut open(source)?).map_err(|e| context(source, e))?;
-    save_cloud(cloud, &encoding, path)
+fn load_cloud_to_edit(path: &Path) -> Result<PointCloud> {
+    read_las_with_records(open(path)?).map_err(|e| context(path, e).into())
 }
 
-fn save_cloud(cloud: &PointCloud, encoding: &LasEncoding, path: &Path) -> Result<()> {
+fn save_cloud(cloud: &PointCloud, path: &Path) -> Result<()> {
     // checked before create so a failed run cannot leave an empty file behind
     if cloud.is_empty() {
         return Err(context(path, "nothing left to write, the result is empty").into());
     }
+    let is_laz = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("laz"));
     let mut writer = create(path)?;
-    write_las_encoded(cloud, encoding, &mut writer).map_err(|e| context(path, e))?;
+    let written = if is_laz {
+        write_laz(cloud, &mut writer)
+    } else {
+        write_las(cloud, &mut writer)
+    };
+    written.map_err(|e| context(path, e))?;
     writer.flush().map_err(|e| context(path, e))?;
     Ok(())
 }
