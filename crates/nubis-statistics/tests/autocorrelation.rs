@@ -1,5 +1,9 @@
 mod georgia;
 
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
 use georgia::Georgia;
 use nubis_statistics::{
     Column, ColumnValues, DistanceKind, Error, FeatureLocations, LocalMoranClass, MoranTest,
@@ -198,6 +202,35 @@ fn neighbour_rules_that_cannot_be_tested_are_errors() {
     assert_eq!(
         moran(georgia_request(NeighbourRule::Nearest(0))).unwrap_err(),
         Error::NoNeighbours
+    );
+}
+
+#[test]
+fn too_many_nearest_neighbours_are_refused_before_the_search() {
+    const FEATURES: u32 = 50_000;
+    const SCATTER: u32 = 7_919;
+    // the search takes minutes for this many neighbours in scattered order
+    const REFUSAL_DEADLINE: Duration = Duration::from_secs(20);
+    let request = ValueRequest {
+        locations: FeatureLocations {
+            coordinates: (0..FEATURES)
+                .map(|feature| Some([f64::from(feature * SCATTER % FEATURES), 0.0]))
+                .collect(),
+            distance: DistanceKind::Planar,
+        },
+        neighbours: NeighbourRule::Nearest(FEATURES as usize - 2),
+        value: Column {
+            name: "value".to_string(),
+            values: ColumnValues::Numbers((0..FEATURES).map(|x| Some(f64::from(x))).collect()),
+        },
+    };
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        sender.send(run(&StatisticsRequest::MoransI(request), FEATURES as usize).map(|_| ()))
+    });
+    assert_eq!(
+        receiver.recv_timeout(REFUSAL_DEADLINE),
+        Ok(Err(Error::TooManyPairs { limit: 20_000_000 }))
     );
 }
 

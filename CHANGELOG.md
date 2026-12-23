@@ -19,6 +19,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- 2026-12-23: a `nearest` count that gives over 20 million pairs is refused before the
+  search, which could take minutes.
 - 2026-12-17: every `nubis` command that writes a LAS file rounded longitude and latitude
   to 0.001 degrees, about 111 m, and dropped the CRS of any input. The output has the
   scale, offset and CRS records of the input. `LasEncoding` and `write_las_encoded` do the

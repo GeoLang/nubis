@@ -106,10 +106,13 @@ impl Neighbours {
         let feature_count = coordinates.len();
         match rule {
             NeighbourRule::Nearest(0) => return Err(Error::NoNeighbours),
-            NeighbourRule::Nearest(count) if count + 1 >= feature_count => {
+            NeighbourRule::Nearest(count) if count >= feature_count.saturating_sub(1) => {
                 return Err(Error::EveryFeatureIsNeighbour {
                     features: feature_count,
                 });
+            }
+            NeighbourRule::Nearest(count) if feature_count.saturating_mul(count) > PAIR_LIMIT => {
+                return Err(Error::TooManyPairs { limit: PAIR_LIMIT });
             }
             NeighbourRule::Within(reach) if reach.is_nan() || reach <= 0.0 => {
                 return Err(Error::NoNeighbourDistance);
