@@ -165,7 +165,7 @@ pub fn fit(request: &OlsRequest, feature_limit: usize) -> Result<StatisticsRespo
             let t = coefficient / standard_error;
             // a group whose features all have one value has a robust error of 0
             let robust_t = (robust_standard_error > 1e-12 * standard_error)
-                .then(|| coefficient / robust_standard_error);
+                .then_some(coefficient / robust_standard_error);
             OlsVariable {
                 name,
                 coefficient,
