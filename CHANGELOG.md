@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- 2026-12-27: `spline_with_tension` lays a regularized spline with tension through scattered
+  points onto a `GridWindow`, the method of GRASS's v.surf.rst. `SplineSettings::new` takes the
+  tension and the smoothing.
 - 2026-12-23: nubis reads LAZ and point formats 6 to 10, and writes LAZ when the output name
   ends in `.laz`. `write_laz` does the same from the library.
 - 2026-12-23: `VariogramModel::fit_exponential` and `fit_gaussian`, `--model` on

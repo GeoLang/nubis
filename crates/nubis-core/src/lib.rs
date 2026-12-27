@@ -12,6 +12,7 @@ mod interpolation;
 mod io;
 mod normals;
 mod octree;
+mod spline;
 
 pub use classification::Classification;
 pub use cloud::{Point3, PointCloud};
@@ -25,3 +26,4 @@ pub use io::{CloudStats, read_las, read_las_with_records, write_las, write_laz};
 pub use las::Header as LasHeader;
 pub use normals::estimate_normals;
 pub use octree::Octree;
+pub use spline::{SplineSettings, spline_with_tension};
