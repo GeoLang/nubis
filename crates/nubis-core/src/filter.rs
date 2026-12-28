@@ -1,3 +1,5 @@
+use rayon::prelude::*;
+
 use crate::{Classification, Point3, PointCloud};
 
 /// Simple ground filter: classify points whose Z is within `threshold`
@@ -81,20 +83,30 @@ pub fn ground_filter_pmf(cloud: &mut PointCloud, params: &PmfParams) {
     let columns = ((max.x - min.x) / params.cell_size).ceil() as usize + 1;
     let rows = ((max.y - min.y) / params.cell_size).ceil() as usize + 1;
 
-    let mut surface: Vec<Option<f64>> = vec![None; columns * rows];
+    let mut lowest = vec![f32::NAN; columns * rows];
     for point in cloud.points() {
+        if let Some(index) = cell_index(point, &min, params.cell_size, columns, rows) {
+            lowest[index] = lowest[index].min(point.z as f32);
+        }
+    }
+    let highest_ground = highest_ground(lowest, columns, params);
+
+    for point in cloud.points_mut() {
         let Some(index) = cell_index(point, &min, params.cell_size, columns, rows) else {
             continue;
         };
-        surface[index] = Some(match surface[index] {
-            Some(lowest) => lowest.min(point.z),
-            None => point.z,
-        });
+        if point.z <= f64::from(highest_ground[index]) {
+            point.classification = Classification::Ground;
+        }
     }
+}
 
-    let mut highest_ground: Vec<Option<f64>> = surface
+// a cell without points is nan, in the lowest heights and in the result
+pub(crate) fn highest_ground(lowest: Vec<f32>, columns: usize, params: &PmfParams) -> Vec<f32> {
+    let mut surface = lowest;
+    let mut highest_ground: Vec<f32> = surface
         .iter()
-        .map(|height| height.map(|height| height + params.initial_distance))
+        .map(|height| height + params.initial_distance as f32)
         .collect();
 
     let mut threshold = params.initial_distance;
@@ -103,7 +115,7 @@ pub fn ground_filter_pmf(cloud: &mut PointCloud, params: &PmfParams) {
     loop {
         let window_size = window_size_in_cells(exponent);
         if window_size as f64 * params.cell_size > params.max_window_size {
-            break;
+            return highest_ground;
         }
         if previous_window_size > 0 {
             threshold =
@@ -112,35 +124,24 @@ pub fn ground_filter_pmf(cloud: &mut PointCloud, params: &PmfParams) {
                     .min(params.max_distance);
         }
 
-        let opened = morphological_opening(&surface, columns, rows, window_size);
-        for ((cell, highest), opened_height) in
-            surface.iter_mut().zip(&mut highest_ground).zip(&opened)
+        let radius = window_size / 2;
+        let eroded = window_extreme(&surface, columns, radius, f32::min);
+        let opened = window_extreme(&eroded, columns, radius, f32::max);
+        let threshold = threshold as f32;
+        for ((height, highest), opened_height) in
+            surface.iter_mut().zip(&mut highest_ground).zip(opened)
         {
-            let (Some(height), Some(previous_highest), Some(opened_height)) =
-                (*cell, *highest, *opened_height)
-            else {
+            if height.is_nan() {
                 continue;
-            };
-            *highest = Some(previous_highest.min(opened_height + threshold));
-            if height - opened_height > threshold {
-                *cell = Some(opened_height);
+            }
+            *highest = highest.min(opened_height + threshold);
+            if *height - opened_height > threshold {
+                *height = opened_height;
             }
         }
 
         previous_window_size = window_size;
         exponent += 1;
-    }
-
-    for point in cloud.points_mut() {
-        let Some(index) = cell_index(point, &min, params.cell_size, columns, rows) else {
-            continue;
-        };
-        let Some(highest) = highest_ground[index] else {
-            continue;
-        };
-        if point.z <= highest {
-            point.classification = Classification::Ground;
-        }
     }
 }
 
@@ -161,47 +162,41 @@ fn cell_index(
     (column < columns && row < rows).then_some(row * columns + column)
 }
 
-fn morphological_opening(
-    surface: &[Option<f64>],
+// a row sweep and then a column sweep give the same answer as the square window
+pub(crate) fn window_extreme<T: Copy + Send + Sync>(
+    grid: &[T],
     columns: usize,
-    rows: usize,
-    window_size: usize,
-) -> Vec<Option<f64>> {
-    let radius = window_size / 2;
-    let eroded = window_extreme(surface, columns, rows, radius, f64::min);
-    window_extreme(&eroded, columns, rows, radius, f64::max)
-}
-
-/// Min or max over a square window, run as a row sweep then a column sweep, which gives
-/// the same answer as the square and costs a lot less. Empty cells take part in neither.
-fn window_extreme(
-    surface: &[Option<f64>],
-    columns: usize,
-    rows: usize,
     radius: usize,
-    pick: fn(f64, f64) -> f64,
-) -> Vec<Option<f64>> {
-    let mut swept_rows = vec![None; surface.len()];
-    for row in 0..rows {
-        let start = row * columns;
-        for column in 0..columns {
-            let first = start + column.saturating_sub(radius);
-            let last = start + (column + radius).min(columns - 1);
-            swept_rows[start + column] =
-                surface[first..=last].iter().flatten().copied().reduce(pick);
-        }
-    }
+    pick: impl Fn(T, T) -> T + Sync,
+) -> Vec<T> {
+    let rows = grid.len() / columns;
+    let mut swept_rows = grid.to_vec();
+    swept_rows
+        .par_chunks_mut(columns)
+        .zip(grid.par_chunks(columns))
+        .for_each(|(swept, row)| {
+            for shift in 1..=radius.min(columns - 1) {
+                for (cell, right) in swept.iter_mut().zip(&row[shift..]) {
+                    *cell = pick(*cell, *right);
+                }
+                for (cell, left) in swept[shift..].iter_mut().zip(row) {
+                    *cell = pick(*cell, *left);
+                }
+            }
+        });
 
-    let mut swept_columns = vec![None; surface.len()];
-    for column in 0..columns {
-        for row in 0..rows {
-            let first = row.saturating_sub(radius);
-            let last = (row + radius).min(rows - 1);
-            swept_columns[row * columns + column] = (first..=last)
-                .filter_map(|near| swept_rows[near * columns + column])
-                .reduce(pick);
-        }
-    }
+    let mut swept_columns = swept_rows.clone();
+    swept_columns
+        .par_chunks_mut(columns)
+        .enumerate()
+        .for_each(|(row, swept)| {
+            for near in row.saturating_sub(radius)..(row + radius + 1).min(rows) {
+                let near_row = &swept_rows[near * columns..(near + 1) * columns];
+                for (cell, near_cell) in swept.iter_mut().zip(near_row) {
+                    *cell = pick(*cell, *near_cell);
+                }
+            }
+        });
     swept_columns
 }
 

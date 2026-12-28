@@ -7,11 +7,14 @@ mod classification;
 mod cloud;
 mod error;
 mod filter;
+mod gaps;
 mod geostatistics;
 mod interpolation;
 mod io;
 mod normals;
 mod octree;
+mod scan;
+mod scan_raster;
 mod spline;
 
 pub use classification::Classification;
@@ -26,4 +29,8 @@ pub use io::{CloudStats, read_las, read_las_with_records, write_las, write_laz};
 pub use las::Header as LasHeader;
 pub use normals::estimate_normals;
 pub use octree::Octree;
+pub use scan::{CellGrid, MetresPerUnit, Scan};
+pub use scan_raster::{
+    CellStatistic, ComputedScanRaster, GroundPoints, ScanRaster, ScanRasterContent,
+};
 pub use spline::{SplineSettings, spline_with_tension};

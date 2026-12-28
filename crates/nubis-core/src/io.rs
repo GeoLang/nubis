@@ -39,11 +39,15 @@ impl LasRecords {
 
 const POINTS_PER_BATCH: u64 = 65_536;
 
-fn for_each_batch(reader: &mut Reader, mut visit: impl FnMut(&PointData)) -> Result<(), Error> {
-    let mut batch = reader.read_points(POINTS_PER_BATCH)?;
+pub(crate) fn for_each_batch(
+    reader: &mut Reader,
+    points_per_batch: u64,
+    mut visit: impl FnMut(&PointData) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut batch = reader.read_points(points_per_batch)?;
     while !batch.is_empty() {
-        visit(&batch);
-        reader.fill_points(POINTS_PER_BATCH, &mut batch)?;
+        visit(&batch)?;
+        reader.fill_points(points_per_batch, &mut batch)?;
     }
     Ok(())
 }
@@ -66,8 +70,9 @@ fn append_points(points: &mut Vec<Point3>, batch: &PointData) {
 
 pub fn read_las<R: Read + Seek + Send + Sync + 'static>(reader: R) -> Result<PointCloud, Error> {
     let mut points = Vec::new();
-    for_each_batch(&mut Reader::new(reader)?, |batch| {
+    for_each_batch(&mut Reader::new(reader)?, POINTS_PER_BATCH, |batch| {
         append_points(&mut points, batch);
+        Ok(())
     })?;
     Ok(PointCloud::from_points(points))
 }
@@ -102,9 +107,10 @@ pub fn read_las_with_records<R: Read + Seek + Send + Sync + 'static>(
 
     let mut points = Vec::new();
     let mut bytes = Vec::new();
-    for_each_batch(&mut reader, |batch| {
+    for_each_batch(&mut reader, POINTS_PER_BATCH, |batch| {
         append_points(&mut points, batch);
         bytes.extend_from_slice(batch.raw_bytes());
+        Ok(())
     })?;
     Ok(PointCloud::from_las(
         points,
