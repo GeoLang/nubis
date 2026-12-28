@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- 2026-12-28: `Scan`, `ScanRaster` and `ScanCleaning` read LAS and LAZ scans in pieces: terrain and
+  surface models, height statistics per cell, stray points, ground class, thinning and colors.
+  `thin_voxel` keeps the order of the points. `statistical_outlier_removal` searches a tree.
 - 2026-12-27: `spline_with_tension` lays a regularized spline with tension through scattered
   points onto a `GridWindow`, the method of GRASS's v.surf.rst. `SplineSettings::new` takes the
   tension and the smoothing.
