@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use nubis_core::{
-    CellStatistic, Classification, MetresPerUnit, PmfParams, Point3, PointCloud, Scan, ScanRaster,
-    ScanRasterContent, write_las, write_laz,
+    CellStatistic, Classification, MetresPerUnit, PmfParams, Point3, PointCloud, Scan,
+    ScanCleaning, ScanRaster, ScanRasterContent, StrayPoints, read_las, write_las, write_laz,
 };
 
 const METRES: MetresPerUnit = MetresPerUnit {
@@ -19,6 +19,13 @@ fn stored(directory: &Path, name: &str, points: Vec<Point3>) -> PathBuf {
         false => write_las(&cloud, &mut file).unwrap(),
     }
     path
+}
+
+fn points_in(path: &Path) -> Vec<Point3> {
+    read_las(std::fs::File::open(path).unwrap())
+        .unwrap()
+        .points()
+        .to_vec()
 }
 
 fn raster(content: ScanRasterContent, cell_size: f64) -> ScanRaster {
@@ -148,6 +155,82 @@ fn a_scan_in_feet_gives_metres() {
         .unwrap();
     assert_eq!((computed.grid.columns, computed.grid.rows), (4, 4));
     assert!((computed.cells[3] - 6.096).abs() < 1e-4);
+}
+
+#[test]
+fn a_cleaned_scan_has_its_ground_class_and_no_stray_point() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut points = house();
+    points.push(Point3::new(5.0, 5.0, 180.0));
+    points.push(Point3::new(30.0, 5.0, 100.0).with_classification(Classification::LowPoint));
+    let count = points.len() as u64;
+    let file = stored(directory.path(), "source.las", points);
+    let scan = Scan::open(&[file], METRES).unwrap();
+    let cleaning = ScanCleaning {
+        stray_points: Some(StrayPoints {
+            neighbours: 8,
+            standard_deviations: 6.0,
+        }),
+        ground: Some(PmfParams::default()),
+        ..ScanCleaning::default()
+    };
+    let cleaned = cleaning.write(&scan, directory.path()).unwrap();
+    assert_eq!(cleaned.files, [directory.path().join("scan.laz")]);
+    assert_eq!(cleaned.stray_points, Some(2));
+    assert_eq!(cleaned.points_read, count);
+    assert_eq!(cleaned.points_written, count - 2);
+    assert_eq!(cleaned.ground_points, Some(80 * 80 - 20 * 20));
+    let written = points_in(&cleaned.files[0]);
+    assert_eq!(written.len() as u64, cleaned.points_written);
+    for point in written {
+        let is_ground = point.classification == Classification::Ground;
+        assert_eq!(is_ground, point.z < 105.0, "{point:?}");
+    }
+}
+
+#[test]
+fn several_files_are_thinned_and_filtered_as_one_scan() {
+    let directory = tempfile::tempdir().unwrap();
+    let building = |x: f64| Point3::new(x, 0.0, 0.0).with_classification(Classification::Building);
+    let files = [
+        stored(
+            directory.path(),
+            "a.las",
+            vec![building(0.1), building(0.4), Point3::new(5.5, 0.0, 0.0)],
+        ),
+        stored(
+            directory.path(),
+            "b.las",
+            vec![building(0.6), building(9.5)],
+        ),
+        stored(directory.path(), "c.las", vec![Point3::new(7.5, 0.0, 0.0)]),
+    ];
+    let scan = Scan::open(&files, METRES).unwrap();
+    let cleaning = ScanCleaning {
+        kept_classes: vec![6],
+        spacing: Some(1.0),
+        ..ScanCleaning::default()
+    };
+    let cleaned = cleaning.write(&scan, directory.path()).unwrap();
+    // the third file has nothing left
+    assert_eq!(
+        cleaned.files,
+        ["scan-1.laz", "scan-2.laz"].map(|name| directory.path().join(name))
+    );
+    let kept: Vec<f64> = cleaned
+        .files
+        .iter()
+        .flat_map(|file| points_in(file))
+        .map(|point| point.x)
+        .collect();
+    assert_eq!(kept.len(), 2);
+    assert!((kept[0] - 0.1).abs() < 1e-6 && (kept[1] - 9.5).abs() < 1e-6);
+
+    let nothing = ScanCleaning {
+        kept_classes: vec![9],
+        ..ScanCleaning::default()
+    };
+    assert!(nothing.write(&scan, directory.path()).is_err());
 }
 
 #[test]

@@ -6,7 +6,7 @@ use las::{
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
 const LAS_1_2: Version = Version { major: 1, minor: 2 };
-const LAS_1_4: Version = Version { major: 1, minor: 4 };
+pub(crate) const LAS_1_4: Version = Version { major: 1, minor: 4 };
 
 #[derive(Debug, Clone)]
 pub(crate) struct LasRecords {
@@ -84,7 +84,22 @@ pub fn read_las_with_records<R: Read + Seek + Send + Sync + 'static>(
     reader.rewind()?;
     let mut reader = Reader::new(reader)?;
 
-    let source = reader.header();
+    let header = kept_header(reader.header(), kept_records)?;
+
+    let mut points = Vec::new();
+    let mut bytes = Vec::new();
+    for_each_batch(&mut reader, POINTS_PER_BATCH, |batch| {
+        append_points(&mut points, batch);
+        bytes.extend_from_slice(batch.raw_bytes());
+        Ok(())
+    })?;
+    Ok(PointCloud::from_las(
+        points,
+        LasRecords::new(header, bytes)?,
+    ))
+}
+
+pub(crate) fn kept_header(source: &Header, kept_records: Vec<Vlr>) -> Result<Header, Error> {
     if source.point_format().has_waveform {
         return Err(Error::InvalidParameter(format!(
             "{} has waveform packets, which nubis does not write",
@@ -103,24 +118,12 @@ pub fn read_las_with_records<R: Read + Seek + Send + Sync + 'static>(
     builder.file_source_id = source.file_source_id();
     builder.has_synthetic_return_numbers = source.has_synthetic_return_numbers();
     builder.vlrs = kept_records;
-    let header = builder.into_header()?;
-
-    let mut points = Vec::new();
-    let mut bytes = Vec::new();
-    for_each_batch(&mut reader, POINTS_PER_BATCH, |batch| {
-        append_points(&mut points, batch);
-        bytes.extend_from_slice(batch.raw_bytes());
-        Ok(())
-    })?;
-    Ok(PointCloud::from_las(
-        points,
-        LasRecords::new(header, bytes)?,
-    ))
+    Ok(builder.into_header()?)
 }
 
 const EXTRA_BYTES_RECORD_ID: u16 = 4;
 
-fn read_kept_records<R: Read + Seek>(reader: &mut R) -> Result<Vec<Vlr>, Error> {
+pub(crate) fn read_kept_records<R: Read + Seek>(reader: &mut R) -> Result<Vec<Vlr>, Error> {
     let header = Header::new(&mut *reader)?;
     let mut records = header.vlrs().clone();
 
@@ -236,14 +239,21 @@ fn update_record(record: &mut [u8], point: &Point3, header: &Header) -> Result<(
     }
     record[INTENSITY_BYTE..INTENSITY_BYTE + 2].copy_from_slice(&point.intensity.to_le_bytes());
 
-    let class = point.classification.to_u8();
-    if header.point_format().is_extended {
+    write_class(
+        record,
+        point.classification.to_u8(),
+        header.point_format().is_extended,
+    );
+    Ok(())
+}
+
+pub(crate) fn write_class(record: &mut [u8], class: u8, is_extended: bool) {
+    if is_extended {
         record[EXTENDED_CLASS_BYTE] = class;
     } else {
         let flags = record[LEGACY_CLASS_BYTE] & !LEGACY_CLASS_MASK;
         record[LEGACY_CLASS_BYTE] = flags | (class & LEGACY_CLASS_MASK);
     }
-    Ok(())
 }
 
 fn refuse_extent_outside_scale(

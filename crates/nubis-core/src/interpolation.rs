@@ -1,4 +1,5 @@
 use crate::PointCloud;
+use crate::stray_points::{IndexedPoint, stray_points};
 use std::collections::HashMap;
 
 /// Squared distance under which a point counts as sitting on a grid node.
@@ -230,43 +231,20 @@ pub fn statistical_outlier_removal(
     k: usize,
     std_multiplier: f64,
 ) -> PointCloud {
-    let points = cloud.points();
-    let n = points.len();
-
-    if n <= k {
+    let Some((min, _)) = cloud.bounds().filter(|_| cloud.len() > k) else {
         return cloud.clone();
-    }
-
-    // Compute mean distance to k nearest neighbors for each point
-    let mut mean_distances = Vec::with_capacity(n);
-
-    for i in 0..n {
-        let mut dists: Vec<f64> = points
-            .iter()
-            .enumerate()
-            .filter(|(j, _)| *j != i)
-            .map(|(_, q)| points[i].distance_to(q))
-            .collect();
-        dists.sort_by(|a, b| a.partial_cmp(b).unwrap());
-
-        let k_actual = k.min(dists.len());
-        let mean_d: f64 = dists[..k_actual].iter().sum::<f64>() / k_actual as f64;
-        mean_distances.push(mean_d);
-    }
-
-    // Compute global mean and standard deviation of mean distances
-    let global_mean: f64 = mean_distances.iter().sum::<f64>() / n as f64;
-    let variance: f64 = mean_distances
+    };
+    let points = cloud
+        .points()
         .iter()
-        .map(|d| (d - global_mean).powi(2))
-        .sum::<f64>()
-        / n as f64;
-    let global_std = variance.sqrt();
-
-    let threshold = global_mean + std_multiplier * global_std;
-
-    // Filter points
-    let kept: Vec<usize> = (0..n).filter(|&i| mean_distances[i] <= threshold).collect();
+        .zip(0..)
+        .map(|(point, index)| IndexedPoint {
+            position: [point.x - min.x, point.y - min.y, point.z - min.z].map(|side| side as f32),
+            index,
+        })
+        .collect();
+    let is_stray = stray_points(points, cloud.len(), k, std_multiplier);
+    let kept: Vec<usize> = (0..cloud.len()).filter(|&index| !is_stray[index]).collect();
     cloud.select(&kept)
 }
 

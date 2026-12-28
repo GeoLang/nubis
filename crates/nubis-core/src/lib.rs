@@ -14,8 +14,11 @@ mod io;
 mod normals;
 mod octree;
 mod scan;
+mod scan_cleaning;
 mod scan_raster;
 mod spline;
+mod stray_points;
+mod voxels;
 
 pub use classification::Classification;
 pub use cloud::{Point3, PointCloud};
@@ -30,6 +33,7 @@ pub use las::Header as LasHeader;
 pub use normals::estimate_normals;
 pub use octree::Octree;
 pub use scan::{CellGrid, MetresPerUnit, Scan};
+pub use scan_cleaning::{CleanedScan, ScanCleaning, StrayPoints};
 pub use scan_raster::{
     CellStatistic, ComputedScanRaster, GroundPoints, ScanRaster, ScanRasterContent,
 };

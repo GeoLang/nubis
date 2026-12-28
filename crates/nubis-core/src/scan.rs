@@ -106,6 +106,14 @@ impl Scan {
         std::array::from_fn(|axis| self.high[axis] - self.low[axis])
     }
 
+    pub(crate) fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+
+    pub(crate) fn extent(&self) -> [[f64; 3]; 2] {
+        [self.low, self.high]
+    }
+
     fn in_metres(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         let MetresPerUnit {
             horizontal,

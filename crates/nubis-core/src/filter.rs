@@ -1,5 +1,6 @@
 use rayon::prelude::*;
 
+use crate::voxels::OccupiedVoxels;
 use crate::{Classification, Point3, PointCloud};
 
 /// Simple ground filter: classify points whose Z is within `threshold`
@@ -222,25 +223,17 @@ pub fn thin_random(cloud: &PointCloud, fraction: f64) -> PointCloud {
 
 /// Voxel thinning: keep one point per voxel of the given size.
 pub fn thin_voxel(cloud: &PointCloud, voxel_size: f64) -> PointCloud {
-    use std::collections::HashMap;
-
-    if cloud.is_empty() || voxel_size <= 0.0 {
+    let Some((min, max)) = cloud.bounds().filter(|_| voxel_size > 0.0) else {
         return cloud.clone();
-    }
-
-    let mut voxels: HashMap<(i64, i64, i64), usize> = HashMap::new();
-    for (index, p) in cloud.points().iter().enumerate() {
-        let vx = (p.x / voxel_size).floor() as i64;
-        let vy = (p.y / voxel_size).floor() as i64;
-        let vz = (p.z / voxel_size).floor() as i64;
-        voxels.entry((vx, vy, vz)).or_insert(index);
-    }
-
-    // hash order varies between runs, so sort by voxel to keep the output stable
-    let mut kept: Vec<((i64, i64, i64), usize)> = voxels.into_iter().collect();
-    kept.sort_unstable_by_key(|(voxel, _)| *voxel);
-
-    let kept: Vec<usize> = kept.into_iter().map(|(_, index)| index).collect();
+    };
+    let extent = [[min.x, min.y, min.z], [max.x, max.y, max.z]];
+    let mut voxels = OccupiedVoxels::new(extent, voxel_size, cloud.len() as u64);
+    let kept: Vec<usize> = (0..cloud.len())
+        .filter(|&index| {
+            let Point3 { x, y, z, .. } = cloud.points()[index];
+            voxels.insert([x, y, z])
+        })
+        .collect();
     cloud.select(&kept)
 }
 
