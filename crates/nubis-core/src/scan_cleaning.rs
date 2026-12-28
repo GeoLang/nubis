@@ -2,6 +2,7 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
+use las::point::Format;
 use las::{Builder, Header, PointData, PointDataBuilder, Writer};
 
 use crate::Error;
@@ -30,6 +31,9 @@ pub struct ScanCleaning {
     pub spacing: Option<f64>,
 }
 
+// colors at places in the coordinates of the scan's file, none where the photo has no color
+pub type ColorsAt<'a> = &'a mut dyn FnMut(&[[f64; 2]]) -> Result<Vec<Option<[u8; 3]>>, Error>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanedScan {
     pub files: Vec<PathBuf>,
@@ -37,6 +41,7 @@ pub struct CleanedScan {
     pub points_written: u64,
     pub stray_points: Option<u64>,
     pub ground_points: Option<u64>,
+    pub colored_points: Option<u64>,
 }
 
 struct OutputFile {
@@ -70,7 +75,43 @@ impl OutputFile {
     }
 }
 
-fn laz_header(source: &Path) -> Result<Header, Error> {
+struct ChosenRecord<'a> {
+    record: &'a [u8],
+    class: u8,
+    place: [f64; 2],
+}
+
+const COLOR_BYTES: usize = 6;
+
+fn color_start(format: &Format) -> usize {
+    match (format.is_extended, format.has_gps_time) {
+        (true, _) => 30,
+        (false, true) => 28,
+        (false, false) => 20,
+    }
+}
+
+fn copy_record(source: &[u8], source_format: &Format, output: &mut [u8], output_format: &Format) {
+    if source_format.has_color == output_format.has_color {
+        output.copy_from_slice(source);
+        return;
+    }
+    let start = color_start(source_format);
+    output[..start].copy_from_slice(&source[..start]);
+    output[start..start + COLOR_BYTES].fill(0);
+    output[start + COLOR_BYTES..].copy_from_slice(&source[start..]);
+}
+
+fn write_color(record: &mut [u8], format: &Format, color: [u8; 3]) {
+    // LAS colors have 16 bits, and 257 times 255 is the highest value
+    let channels = color.map(|channel| u16::from(channel) * 257);
+    let bytes = &mut record[color_start(format)..][..COLOR_BYTES];
+    for (bytes, channel) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(channels) {
+        *bytes = channel.to_le_bytes();
+    }
+}
+
+fn laz_header(source: &Path, has_new_colors: bool) -> Result<Header, Error> {
     let mut reader = BufReader::new(File::open(source)?);
     let kept_records = read_kept_records(&mut reader)?;
     reader.rewind()?;
@@ -78,6 +119,7 @@ fn laz_header(source: &Path) -> Result<Header, Error> {
     // LAS 1.2 and 1.3 headers count by return for returns 1 to 5 only
     builder.version = LAS_1_4;
     builder.point_format.is_compressed = true;
+    builder.point_format.has_color |= has_new_colors;
     Ok(builder.into_header()?)
 }
 
@@ -109,7 +151,12 @@ impl ScanCleaning {
         1 + u64::from(self.stray_points.is_some()) + u64::from(self.ground.is_some())
     }
 
-    pub fn write(&self, scan: &Scan, directory: &Path) -> Result<CleanedScan, Error> {
+    pub fn write(
+        &self,
+        scan: &Scan,
+        directory: &Path,
+        mut colors_at: Option<ColorsAt<'_>>,
+    ) -> Result<CleanedScan, Error> {
         let is_stray = self
             .stray_points
             .map(|settings| find_stray_points(scan, settings))
@@ -140,19 +187,19 @@ impl ScanCleaning {
         };
         let mut index = 0;
         let mut files = Vec::new();
-        let (mut points_written, mut ground_points) = (0, 0);
+        let (mut points_written, mut ground_points, mut colored_points) = (0, 0, 0);
         for (source, number) in scan.files().iter().zip(1..) {
             let name = match scan.files().len() {
                 1 => "scan.laz".to_string(),
                 _ => format!("scan-{number}.laz"),
             };
-            let header = laz_header(source)?;
-            let is_extended = header.point_format().is_extended;
+            let header = laz_header(source, colors_at.is_some())?;
+            let output_format = *header.point_format();
             let mut kept = PointDataBuilder::new().for_header(&header).build();
             let mut output = OutputFile::create(directory.join(name), header)?;
             let written = for_each_batch(&mut open(source)?, POINTS_PER_BATCH, |batch| {
                 let records = batch.raw_bytes().chunks_exact(batch.record_len());
-                let chosen: Vec<(&[u8], u8)> = scan
+                let chosen: Vec<ChosenRecord<'_>> = scan
                     .points_of(batch)?
                     .iter()
                     .zip(records)
@@ -164,16 +211,30 @@ impl ScanCleaning {
                             && voxels
                                 .as_mut()
                                 .is_none_or(|voxels| voxels.insert(point.position));
-                        is_kept.then_some((record, class))
+                        let [x, y, _] = point.position;
+                        is_kept.then_some(ChosenRecord {
+                            record,
+                            class,
+                            place: [x, y].map(|metres| metres / scan.metres_per_unit.horizontal),
+                        })
                     })
                     .collect();
                 let bytes = kept.resize_for(chosen.len());
-                for (output, (record, class)) in
-                    bytes.chunks_exact_mut(batch.record_len()).zip(chosen)
-                {
-                    output.copy_from_slice(record);
-                    write_class(output, class, is_extended);
-                    ground_points += u64::from(class == GROUND);
+                let output_bytes = usize::from(output_format.len());
+                for (output, chosen) in bytes.chunks_exact_mut(output_bytes).zip(&chosen) {
+                    copy_record(chosen.record, batch.format(), output, &output_format);
+                    write_class(output, chosen.class, output_format.is_extended);
+                    ground_points += u64::from(chosen.class == GROUND);
+                }
+                if let Some(colors_at) = &mut colors_at {
+                    let places: Vec<[f64; 2]> = chosen.iter().map(|chosen| chosen.place).collect();
+                    let colors = colors_at(&places)?;
+                    for (output, color) in bytes.chunks_exact_mut(output_bytes).zip(colors) {
+                        if let Some(color) = color {
+                            write_color(output, &output_format, color);
+                            colored_points += 1;
+                        }
+                    }
                 }
                 output.write(&kept)
             });
@@ -195,6 +256,7 @@ impl ScanCleaning {
             stray_points: is_stray
                 .map(|stray| stray.into_iter().filter(|&is_stray| is_stray).count() as u64),
             ground_points: is_ground.map(|_| ground_points),
+            colored_points: colors_at.map(|_| colored_points),
         })
     }
 }

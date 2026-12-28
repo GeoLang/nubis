@@ -174,7 +174,7 @@ fn a_cleaned_scan_has_its_ground_class_and_no_stray_point() {
         ground: Some(PmfParams::default()),
         ..ScanCleaning::default()
     };
-    let cleaned = cleaning.write(&scan, directory.path()).unwrap();
+    let cleaned = cleaning.write(&scan, directory.path(), None).unwrap();
     assert_eq!(cleaned.files, [directory.path().join("scan.laz")]);
     assert_eq!(cleaned.stray_points, Some(2));
     assert_eq!(cleaned.points_read, count);
@@ -211,7 +211,7 @@ fn several_files_are_thinned_and_filtered_as_one_scan() {
         spacing: Some(1.0),
         ..ScanCleaning::default()
     };
-    let cleaned = cleaning.write(&scan, directory.path()).unwrap();
+    let cleaned = cleaning.write(&scan, directory.path(), None).unwrap();
     // the third file has nothing left
     assert_eq!(
         cleaned.files,
@@ -230,7 +230,7 @@ fn several_files_are_thinned_and_filtered_as_one_scan() {
         kept_classes: vec![9],
         ..ScanCleaning::default()
     };
-    assert!(nothing.write(&scan, directory.path()).is_err());
+    assert!(nothing.write(&scan, directory.path(), None).is_err());
 }
 
 #[test]
@@ -250,4 +250,36 @@ fn a_scan_with_points_outside_its_header_is_refused() {
         .compute(&scan)
         .unwrap_err();
     assert!(error.to_string().contains("outside the extent"), "{error}");
+}
+
+#[test]
+fn a_scan_without_colors_gets_them_where_the_photo_has_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = stored(
+        directory.path(),
+        "scan.las",
+        vec![Point3::new(1.0, 2.0, 3.0), Point3::new(50.0, 2.0, 4.0)],
+    );
+    let feet = MetresPerUnit {
+        horizontal: 0.3048,
+        vertical: 0.3048,
+    };
+    let scan = Scan::open(&[file], feet).unwrap();
+    let mut asked = Vec::new();
+    let mut colors = |places: &[[f64; 2]]| {
+        asked.extend_from_slice(places);
+        Ok(vec![Some([255, 0, 1]), None])
+    };
+    let cleaned = ScanCleaning::default()
+        .write(&scan, directory.path(), Some(&mut colors))
+        .unwrap();
+    assert_eq!(cleaned.colored_points, Some(1));
+    // in the feet of the file
+    assert!((asked[1][0] - 50.0).abs() < 1e-9 && (asked[1][1] - 2.0).abs() < 1e-9);
+    let mut reader = las::Reader::from_path(&cleaned.files[0]).unwrap();
+    let points = reader.read_all().unwrap();
+    let colors: Vec<_> = points.rgb().unwrap().collect();
+    assert_eq!(colors, [(65535, 0, 257), (0, 0, 0)]);
+    let heights: Vec<f64> = points.z().collect();
+    assert!((heights[0] - 3.0).abs() < 1e-6 && (heights[1] - 4.0).abs() < 1e-6);
 }

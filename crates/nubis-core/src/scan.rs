@@ -102,6 +102,11 @@ impl Scan {
         self.point_count
     }
 
+    // west, south, east and north in metres
+    pub fn horizontal_extent(&self) -> [f64; 4] {
+        [self.low[0], self.low[1], self.high[0], self.high[1]]
+    }
+
     pub fn metres_across(&self) -> [f64; 3] {
         std::array::from_fn(|axis| self.high[axis] - self.low[axis])
     }

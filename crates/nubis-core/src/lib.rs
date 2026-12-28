@@ -33,7 +33,7 @@ pub use las::Header as LasHeader;
 pub use normals::estimate_normals;
 pub use octree::Octree;
 pub use scan::{CellGrid, MetresPerUnit, Scan};
-pub use scan_cleaning::{CleanedScan, ScanCleaning, StrayPoints};
+pub use scan_cleaning::{CleanedScan, ColorsAt, ScanCleaning, StrayPoints};
 pub use scan_raster::{
     CellStatistic, ComputedScanRaster, GroundPoints, ScanRaster, ScanRasterContent,
 };
