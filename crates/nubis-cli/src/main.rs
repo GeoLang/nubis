@@ -1,9 +1,8 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use nubis_core::{
     Classification, CloudStats, LasHeader, PmfParams, Point3, PointCloud, VariogramBin,
-    VariogramModel, empirical_variogram, ground_filter_pmf, ground_filter_simple,
-    idw_interpolation, ordinary_kriging, read_las, read_las_with_records,
-    statistical_outlier_removal, thin_random, thin_voxel, write_las, write_laz,
+    VariogramModel, empirical_variogram, ground_filter_pmf, idw_interpolation, ordinary_kriging,
+    read_las, read_las_with_records, statistical_outlier_removal, thin_voxel, write_las, write_laz,
 };
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -28,21 +27,6 @@ enum Commands {
         /// Input LAS or LAZ file
         #[arg(long)]
         input: PathBuf,
-    },
-    /// Classify ground points and write a new file
-    GroundClassify {
-        /// Input LAS or LAZ file
-        #[arg(long)]
-        input: PathBuf,
-        /// Output file, compressed when it ends in .laz
-        #[arg(long)]
-        output: PathBuf,
-        /// Grid cell size
-        #[arg(long, default_value_t = 1.0)]
-        cell_size: f64,
-        /// Height above local minimum still counted as ground
-        #[arg(long, default_value_t = 0.5)]
-        threshold: f64,
     },
     /// Classify ground points with a progressive morphological filter and write a new file
     Pmf {
@@ -76,15 +60,9 @@ enum Commands {
         /// Output file, compressed when it ends in .laz
         #[arg(long)]
         output: PathBuf,
-        /// Thinning method
-        #[arg(long, value_enum, default_value_t = ThinMethod::Voxel)]
-        method: ThinMethod,
-        /// Voxel edge length (voxel method)
+        /// Voxel edge length
         #[arg(long, default_value_t = 1.0)]
         voxel_size: f64,
-        /// Fraction of points to keep (random method)
-        #[arg(long, default_value_t = 0.5)]
-        fraction: f64,
     },
     /// Keep only points with the given classifications and write a new file
     FilterClass {
@@ -191,12 +169,6 @@ impl VariogramShape {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum ThinMethod {
-    Voxel,
-    Random,
-}
-
 /// The ASPRS classes nubis-core can name. Codes outside this set are carried
 /// as `Other` and selected by their bare number in `parse_keep`.
 #[derive(Clone, Copy, ValueEnum)]
@@ -261,12 +233,6 @@ fn main() {
 fn run() -> Result<()> {
     match Cli::parse().command {
         Commands::Info { input } => info(&input),
-        Commands::GroundClassify {
-            input,
-            output,
-            cell_size,
-            threshold,
-        } => ground_classify(&input, &output, cell_size, threshold),
         Commands::Pmf {
             input,
             output,
@@ -289,10 +255,8 @@ fn run() -> Result<()> {
         Commands::Thin {
             input,
             output,
-            method,
             voxel_size,
-            fraction,
-        } => thin(&input, &output, method, voxel_size, fraction),
+        } => thin(&input, &output, voxel_size),
         Commands::FilterClass {
             input,
             output,
@@ -355,25 +319,15 @@ fn info(input: &Path) -> Result<()> {
     Ok(())
 }
 
-fn ground_classify(input: &Path, output: &Path, cell_size: f64, threshold: f64) -> Result<()> {
-    let mut cloud = load_cloud_to_edit(input)?;
-    ground_filter_simple(&mut cloud, cell_size, threshold);
-    write_ground(&cloud, output)
-}
-
 fn pmf(input: &Path, output: &Path, params: &PmfParams) -> Result<()> {
     let mut cloud = load_cloud_to_edit(input)?;
     ground_filter_pmf(&mut cloud, params);
-    write_ground(&cloud, output)
-}
-
-fn write_ground(cloud: &PointCloud, output: &Path) -> Result<()> {
     let ground = cloud
         .points()
         .iter()
         .filter(|p| p.classification == Classification::Ground)
         .count();
-    save_cloud(cloud, output)?;
+    save_cloud(&cloud, output)?;
 
     println!(
         "Ground: {ground}/{} points ({:.1}%)",
@@ -384,25 +338,13 @@ fn write_ground(cloud: &PointCloud, output: &Path) -> Result<()> {
     Ok(())
 }
 
-fn thin(
-    input: &Path,
-    output: &Path,
-    method: ThinMethod,
-    voxel_size: f64,
-    fraction: f64,
-) -> Result<()> {
+fn thin(input: &Path, output: &Path, voxel_size: f64) -> Result<()> {
     let cloud = load_cloud_to_edit(input)?;
-    let (thinned, label) = match method {
-        ThinMethod::Voxel => (
-            thin_voxel(&cloud, voxel_size),
-            format!("voxel {voxel_size}"),
-        ),
-        ThinMethod::Random => (thin_random(&cloud, fraction), format!("random {fraction}")),
-    };
+    let thinned = thin_voxel(&cloud, voxel_size);
     save_cloud(&thinned, output)?;
 
     println!(
-        "Thinned {} -> {} points ({label}, {:.1}% kept)",
+        "Thinned {} -> {} points (voxel {voxel_size}, {:.1}% kept)",
         cloud.len(),
         thinned.len(),
         percent(thinned.len(), cloud.len())

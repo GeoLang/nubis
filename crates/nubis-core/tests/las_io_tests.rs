@@ -4,8 +4,8 @@
 //! tested against each other.
 
 use nubis_core::{
-    Classification, LasHeader, Point3, PointCloud, read_las, read_las_with_records, thin_random,
-    write_las, write_laz,
+    Classification, LasHeader, Point3, PointCloud, read_las, read_las_with_records, write_las,
+    write_laz,
 };
 use std::io::Cursor;
 
@@ -567,7 +567,7 @@ fn an_edited_and_thinned_cloud_keeps_the_rest_of_each_record() {
         expected[4][class_byte(point_format)] = if point_format < 6 { 0b1010_0010 } else { 2 };
 
         let mut laz = Vec::new();
-        write_laz(&thin_random(&cloud, 0.5), &mut laz).unwrap();
+        write_laz(&cloud.select(&[0, 2, 4, 6, 8]), &mut laz).unwrap();
 
         let kept: Vec<Vec<u8>> = expected.into_iter().step_by(2).collect();
         assert_eq!(uncompressed_records(laz), kept, "format {point_format}");

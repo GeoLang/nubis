@@ -29,14 +29,6 @@ Statistics a user can reach:
 | K-means and ISODATA of raster bands | ViewTopia `raster-classification/classify.ts` | The raster classification plugin |
 | Clusters of moving entities | ViewTopia `spacetime/analysis/clustering.ts` | The space-time panel |
 
-Library code with no user path, each one a gap:
-
-- `terrano_core::RasterStack`: the per-pixel linear trend, change detection,
-  anomaly z-score and phenology. Neither `terrano-cli` nor `terrano-wasm`
-  calls it.
-- `jung_core::clustering`: grid, hierarchical and DBSCAN clusters. Only its
-  own tests call it.
-
 ViewTopia's Geoprocessing panel (`src/toolbox/catalog.ts`) has 18 geometry
 tools and no statistics.
 

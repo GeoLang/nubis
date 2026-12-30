@@ -44,6 +44,9 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- 2026-12-30: `ground_filter_simple` and `nubis ground-classify`, `nubis pmf` classifies ground.
+  `thin_random` and the options `--method` and `--fraction` of `nubis thin`, which thins by voxel.
+  `estimate_normals` and `Octree`, which nothing called.
 - 2026-12-23: `PointCloud::push`, which nothing called.
 - 2026-12-17: `morans_i`. Its z-score was close to 0 for any input, so clustered data never
   came out as significant.

@@ -1,6 +1,6 @@
 [package]
 name = "nubis-core"
-description = "Point cloud processing — classification, filtering, thinning, spatial indexing"
+description = "Point cloud processing — classification, filtering, thinning, gridding"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

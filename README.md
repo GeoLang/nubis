@@ -12,14 +12,12 @@ Point cloud processing engine for the GeoLang GIS stack.
 - **LAS and LAZ I/O**: `read_las` reads point formats 0 to 10 from LAS and LAZ, keeping XYZ, intensity and classification. `read_las_with_records` also keeps the whole point records (GPS time, RGB, returns, flags, extra bytes), the point format, the scale and offset, and the CRS and extra bytes records. `write_las` and `write_laz` write all of it back. A cloud with no source file is written as LAS 1.2 format 0 at a 0.001 scale with no CRS
 - **Point cloud types**: `Point3`, `PointCloud` with classification, intensity, and statistics
 - **Classification**: ASPRS codes as `Classification`, 13 named (ground, vegetation, building, water and others) and the rest carried as `Other(code)`
-- **Ground filtering**: `ground_filter_simple` takes a single-pass minimum-Z per grid cell plus a height threshold, with no opening, no window progression, no slope term and no iteration. `ground_filter_pmf` is the progressive morphological filter (Zhang et al. 2003), opening that surface with windows that grow until buildings and vegetation drop out
-- **Thinning**: `thin_voxel` keeps the first point of each voxel. `thin_random` keeps a fraction of the points at evenly spaced indices. It draws no random numbers, so the same cloud always thins to the same points
+- **Ground filtering**: `ground_filter_pmf` is the progressive morphological filter (Zhang et al. 2003). It takes the minimum Z per grid cell and opens that surface with windows that grow until buildings and vegetation drop out
+- **Thinning**: `thin_voxel` keeps the first point of each voxel
 - **IDW interpolation**: inverse distance weighting onto a grid. `idw_interpolation` grids the cloud bounds. `idw_window` grids a caller-supplied `GridWindow` for tiled output and bins points at the search radius, so each node only scans nearby points
 - **Spline with tension**: `spline_with_tension` lays a regularized spline with tension through the points onto a `GridWindow`, the method of GRASS's `v.surf.rst`. `SplineSettings` has the `tension` and the `smoothing`. Every node gets a value, and at `smoothing` 0 the surface passes through the points. It is solved in segments, each from its nearest points and a thinned set of the points further away
-- **Normal estimation**: `estimate_normals` fits a plane to each point's k nearest neighbours, found by brute-force search
 - **Statistical outlier removal**: `statistical_outlier_removal` drops points whose mean distance to their k nearest neighbours is more than a multiple of the standard deviation above the average
 - **Large scans**: `Scan` reads LAS and LAZ files in pieces, on all cores. `ScanRaster` makes a terrain model, a surface model or a statistic of the heights per cell, also above ground. `ScanCleaning` writes a new LAZ file without stray points, with the ground class, fewer classes, fewer points or new colors. Both give their memory before they run
-- **Spatial indexing**: `Octree` with radius queries, a configurable leaf size and subdivision capped at depth 20
 - **Geostatistics**: empirical variograms, spherical, exponential and gaussian models with a weighted least squares fit for each (`VariogramModel::fit_spherical`, `fit_exponential`, `fit_gaussian`), ordinary kriging onto a grid. See [Variogram models](#variogram-models)
 - **Feature statistics**: `nubis-statistics` fits ordinary least squares and geographically weighted regression (GWR), and computes Moran's I, local Moran's I (LISA) and Getis-Ord Gi* over a table of features. See [Feature statistics](#feature-statistics)
 
@@ -27,7 +25,7 @@ Point cloud processing engine for the GeoLang GIS stack.
 
 ```rust
 use nubis_core::{
-    Octree, estimate_normals, ground_filter_simple, idw_interpolation, read_las_with_records,
+    PmfParams, ground_filter_pmf, idw_interpolation, read_las_with_records,
     statistical_outlier_removal, write_laz,
 };
 
@@ -35,21 +33,14 @@ use nubis_core::{
 let file = std::io::BufReader::new(std::fs::File::open("scan.laz").unwrap());
 let mut cloud = read_las_with_records(file).unwrap();
 
-// Ground filtering: cell size, height threshold
-ground_filter_simple(&mut cloud, 2.0, 0.5);
+// Ground filtering
+ground_filter_pmf(&mut cloud, &PmfParams::default());
 
 // IDW interpolation to grid: cell size, power, search radius, min points
 let grid = idw_interpolation(&cloud, 1.0, 2.0, 10.0, 3).unwrap();
 
-// Normals from the 10 nearest neighbours
-let normals = estimate_normals(&cloud, 10);
-
 // Outlier removal: 20 neighbours, 2 standard deviations
 let cleaned = statistical_outlier_removal(&cloud, 20, 2.0);
-
-// Octree with up to 64 points per leaf, indices within 5 units of the first point
-let tree = Octree::build(cloud.points(), 64);
-let nearby = tree.query_radius(cloud.points(), &cloud.points()[0], 5.0);
 
 // Write LAZ with the point format, records, scale, offset and CRS of the input
 let mut out = std::fs::File::create("clean.laz").unwrap();
@@ -72,16 +63,12 @@ Esri ASCII grid (`.asc`) with values on the grid nodes (`xllcenter`/`yllcenter`)
 # summary: header, bounds, z statistics, classification counts
 nubis info --input scan.las
 
-# ground classification, single-pass minimum-Z per cell
-nubis ground-classify --input scan.las --output ground.las --cell-size 2.0 --threshold 0.5
-
 # ground classification, progressive morphological filter
 nubis pmf --input scan.las --output ground.las --cell-size 1.0 --max-window-size 33.0 \
   --slope 0.15 --initial-distance 0.5 --max-distance 3.0
 
-# decimation, voxel (default) or random
+# decimation, one point per voxel
 nubis thin --input scan.las --output thin.las --voxel-size 1.0
-nubis thin --input scan.las --output thin.las --method random --fraction 0.25
 
 # keep only chosen classes, repeat --keep for several
 nubis filter-class --input scan.las --output ground.las --keep ground
@@ -110,7 +97,7 @@ A bare-earth DEM is four steps, clean then classify then select then grid:
 
 ```sh
 nubis outlier-removal --input scan.las --output clean.las
-nubis ground-classify --input clean.las --output classified.las --cell-size 3.0 --threshold 0.5
+nubis pmf --input clean.las --output classified.las
 nubis filter-class --input classified.las --output bare.las --keep ground
 nubis interpolate-to-grid --input bare.las --output dem.asc --cell-size 2.0 --search-radius 4.0
 ```

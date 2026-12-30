@@ -148,94 +148,6 @@ fn test_classification_from_u8_unnamed() {
 // Filter tests
 // ═══════════════════════════════════════════════════════════════════════════
 
-fn terrain_cloud() -> PointCloud {
-    // Simulate terrain: flat ground with some buildings/trees
-    let mut points = Vec::new();
-    // Ground points (Z ≈ 0)
-    for i in 0..10 {
-        for j in 0..10 {
-            points.push(Point3::new(i as f64, j as f64, 0.0 + (i as f64 * 0.01)));
-        }
-    }
-    // Building points (Z ≈ 10)
-    for i in 3..6 {
-        for j in 3..6 {
-            points.push(Point3::new(i as f64, j as f64, 10.0));
-        }
-    }
-    // Tree points (Z ≈ 5)
-    points.push(Point3::new(8.0, 8.0, 5.0));
-    points.push(Point3::new(8.0, 8.5, 4.5));
-    PointCloud::from_points(points)
-}
-
-#[test]
-fn test_ground_filter_classifies_ground() {
-    let mut cloud = terrain_cloud();
-    ground_filter_simple(&mut cloud, 1.5, 0.5);
-
-    // Count ground-classified points
-    let ground_count = cloud
-        .points()
-        .iter()
-        .filter(|p| p.classification == Classification::Ground)
-        .count();
-    // All 100 ground points should be classified as ground
-    assert!(
-        ground_count >= 90,
-        "expected ≥90 ground, got {ground_count}"
-    );
-}
-
-#[test]
-fn test_ground_filter_non_ground_stays() {
-    let mut cloud = terrain_cloud();
-    ground_filter_simple(&mut cloud, 1.5, 0.5);
-
-    // Building points (Z=10) should NOT be ground
-    let building_points: Vec<_> = cloud.points().iter().filter(|p| p.z > 8.0).collect();
-    for p in &building_points {
-        assert_ne!(
-            p.classification,
-            Classification::Ground,
-            "building point at z={} classified as ground",
-            p.z
-        );
-    }
-}
-
-#[test]
-fn test_ground_filter_empty_cloud() {
-    let mut cloud = PointCloud::new();
-    ground_filter_simple(&mut cloud, 1.0, 0.5);
-    assert!(cloud.is_empty());
-}
-
-#[test]
-fn test_thin_random_preserves_subset() {
-    let cloud = terrain_cloud();
-    let original_len = cloud.len();
-    let thinned = thin_random(&cloud, 0.5);
-    assert!(thinned.len() < original_len);
-    assert!(!thinned.is_empty());
-}
-
-#[test]
-fn test_thin_random_fraction_zero() {
-    let cloud = terrain_cloud();
-    let thinned = thin_random(&cloud, 0.0);
-    assert!(thinned.is_empty() || thinned.len() <= 1);
-}
-
-#[test]
-fn test_thin_random_fraction_one() {
-    let cloud = terrain_cloud();
-    let original_len = cloud.len();
-    let thinned = thin_random(&cloud, 1.0);
-    // Should keep approximately all points
-    assert!(thinned.len() >= original_len / 2);
-}
-
 #[test]
 fn test_thin_voxel_reduces_density() {
     let cloud = PointCloud::from_points(vec![
@@ -266,54 +178,6 @@ fn test_thin_voxel_empty_cloud() {
     let cloud = PointCloud::new();
     let thinned = thin_voxel(&cloud, 1.0);
     assert!(thinned.is_empty());
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Octree tests
-// ═══════════════════════════════════════════════════════════════════════════
-
-#[test]
-fn test_octree_build_and_query() {
-    let points = vec![
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(0.0, 1.0, 0.0),
-        Point3::new(100.0, 100.0, 100.0),
-    ];
-    let tree = Octree::build(&points, 2);
-    let result = tree.query_radius(&points, &Point3::new(0.5, 0.5, 0.0), 1.5);
-    assert_eq!(result.len(), 3);
-    assert!(!result.contains(&3)); // far point excluded
-}
-
-#[test]
-fn test_octree_query_no_results() {
-    let points = vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0)];
-    let tree = Octree::build(&points, 2);
-    let result = tree.query_radius(&points, &Point3::new(50.0, 50.0, 50.0), 1.0);
-    assert!(result.is_empty());
-}
-
-#[test]
-fn test_octree_query_all_points() {
-    let points = vec![
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(0.1, 0.1, 0.1),
-        Point3::new(0.2, 0.2, 0.2),
-    ];
-    let tree = Octree::build(&points, 2);
-    let result = tree.query_radius(&points, &Point3::new(0.1, 0.1, 0.1), 10.0);
-    assert_eq!(result.len(), 3);
-}
-
-#[test]
-fn test_octree_bounds() {
-    let points = vec![Point3::new(-10.0, -5.0, 0.0), Point3::new(10.0, 5.0, 20.0)];
-    let tree = Octree::build(&points, 2);
-    let (min, max) = tree.bounds();
-    assert_eq!(min.x, -10.0);
-    assert_eq!(max.x, 10.0);
-    assert_eq!(max.z, 20.0);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -350,47 +214,6 @@ fn test_idw_interpolation_single_point() {
     let grid = idw_interpolation(&cloud, 1.0, 2.0, 0.0, 1).unwrap();
     // Grid at the point location should be ~100
     assert!(grid.data.iter().any(|&v| (v - 100.0).abs() < 1.0));
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Normals estimation tests
-// ═══════════════════════════════════════════════════════════════════════════
-
-#[test]
-fn test_estimate_normals_flat_surface() {
-    // Flat XY plane (Z = 0) → normals should point roughly up (0, 0, ±1)
-    let mut points = Vec::new();
-    for i in 0..5 {
-        for j in 0..5 {
-            points.push(Point3::new(i as f64, j as f64, 0.0));
-        }
-    }
-    let cloud = PointCloud::from_points(points);
-    let normals = estimate_normals(&cloud, 4);
-    assert_eq!(normals.len(), 25);
-    // Most normals should have |nz| close to 1 (pointing up or down)
-    let vertical_count = normals.iter().filter(|n| n[2].abs() > 0.8).count();
-    assert!(
-        vertical_count > 15,
-        "expected most normals vertical, got {vertical_count}/25"
-    );
-}
-
-#[test]
-fn test_estimate_normals_length() {
-    let cloud = PointCloud::from_points(vec![
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(0.0, 1.0, 0.0),
-        Point3::new(1.0, 1.0, 0.0),
-    ]);
-    let normals = estimate_normals(&cloud, 3);
-    assert_eq!(normals.len(), 4);
-    // Each normal should be approximately unit length
-    for n in &normals {
-        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        assert!((len - 1.0).abs() < 0.1, "normal not unit length: {len}");
-    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

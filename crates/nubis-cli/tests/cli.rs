@@ -170,22 +170,12 @@ fn info_reports_header_stats_and_classes() {
 }
 
 #[test]
-fn ground_classify_writes_classified_points() {
+fn pmf_writes_classified_points() {
     let dir = tempdir().unwrap();
     let input = fixture(&dir, "terrain.las", &terrain());
     let output = dir.path().join("ground.las");
 
-    let out = run_ok(&[
-        "ground-classify",
-        "--input",
-        s(&input),
-        "--output",
-        s(&output),
-        "--cell-size",
-        "2.0",
-        "--threshold",
-        "0.5",
-    ]);
+    let out = run_ok(&["pmf", "--input", s(&input), "--output", s(&output)]);
     assert!(out.contains("Ground: 90/100 points"), "{out}");
 
     let result = load(&output);
@@ -239,29 +229,6 @@ fn thin_voxel_reduces_point_count() {
             "unexpected point {p:?}"
         );
     }
-}
-
-#[test]
-fn thin_random_keeps_requested_fraction() {
-    let dir = tempdir().unwrap();
-    let input = fixture(&dir, "terrain.las", &terrain());
-    let output = dir.path().join("thin.las");
-
-    let out = run_ok(&[
-        "thin",
-        "--input",
-        s(&input),
-        "--output",
-        s(&output),
-        "--method",
-        "random",
-        "--fraction",
-        "0.25",
-    ]);
-
-    let result = load(&output);
-    assert_eq!(result.len(), 25);
-    assert!(out.contains("Thinned 100 -> 25 points"), "{out}");
 }
 
 #[test]
@@ -443,27 +410,6 @@ fn variogram_prints_bins_and_fitted_model() {
 }
 
 #[test]
-fn empty_result_fails_without_writing_a_file() {
-    let dir = tempdir().unwrap();
-    let input = fixture(&dir, "terrain.las", &terrain());
-    let output = dir.path().join("thin.las");
-
-    let err = run_err(&[
-        "thin",
-        "--input",
-        s(&input),
-        "--output",
-        s(&output),
-        "--method",
-        "random",
-        "--fraction",
-        "0.0",
-    ]);
-    assert!(err.contains("empty"), "{err}");
-    assert!(!output.exists(), "no file should be left behind");
-}
-
-#[test]
 fn demo_writes_a_readable_las_file() {
     let dir = tempdir().unwrap();
     let output = dir.path().join("demo.las");
@@ -487,15 +433,13 @@ fn pipeline_demo_ground_thin_interpolate() {
 
     run_ok(&["demo", "--output", s(&raw), "--count", "400"]);
     run_ok(&[
-        "ground-classify",
+        "pmf",
         "--input",
         s(&raw),
         "--output",
         s(&classified),
         "--cell-size",
         "4.0",
-        "--threshold",
-        "1.0",
     ]);
     run_ok(&[
         "thin",
@@ -788,29 +732,6 @@ fn a_grid_node_on_top_of_several_returns_averages_them() {
 }
 
 #[test]
-fn thin_random_keeps_the_fraction_the_user_asked_for() {
-    // regression: fractions above a half used to keep the whole cloud
-    let dir = tempdir().unwrap();
-    let input = fixture(&dir, "terrain.las", &terrain());
-    let output = dir.path().join("thin.las");
-
-    for (fraction, expected) in [("0.25", 25), ("0.6", 60), ("0.9", 90)] {
-        run_ok(&[
-            "thin",
-            "--input",
-            s(&input),
-            "--output",
-            s(&output),
-            "--method",
-            "random",
-            "--fraction",
-            fraction,
-        ]);
-        assert_eq!(load(&output).len(), expected, "fraction {fraction} of 100");
-    }
-}
-
-#[test]
 fn truncated_point_data_fails() {
     let dir = tempdir().unwrap();
     let input = fixture(&dir, "terrain.las", &terrain());
@@ -947,10 +868,8 @@ fn thin_keeps_the_coordinates_and_crs_of_a_lon_lat_file() {
         s(&input),
         "--output",
         s(&output),
-        "--method",
-        "random",
-        "--fraction",
-        "1.0",
+        "--voxel-size",
+        "0.00001",
     ]);
 
     let thinned = load(&output);
@@ -981,18 +900,18 @@ fn a_laz_file_is_read_edited_and_written() {
         s(&raw),
         "--output",
         s(&thinned),
-        "--method",
-        "random",
-        "--fraction",
-        "0.25",
+        "--voxel-size",
+        "4.0",
     ]);
 
+    let kept = load(&thinned).len();
+    assert!(kept < 2000, "{kept}");
     let out = run_ok(&["info", "--input", s(&thinned)]);
     assert!(
         out.contains("LAS 1.2, point format 0, LAZ compressed"),
         "{out}"
     );
-    assert!(out.contains("Points: 500"), "{out}");
+    assert!(out.contains(&format!("Points: {kept}\n")), "{out}");
 }
 
 #[test]

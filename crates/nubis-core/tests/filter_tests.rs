@@ -1,8 +1,8 @@
 //! Ground filtering, thinning, and outlier removal on inputs with a known answer.
 
 use nubis_core::{
-    Classification, PmfParams, Point3, PointCloud, ground_filter_pmf, ground_filter_simple,
-    statistical_outlier_removal, thin_random, thin_voxel,
+    Classification, PmfParams, Point3, PointCloud, ground_filter_pmf, statistical_outlier_removal,
+    thin_voxel,
 };
 use std::collections::HashSet;
 
@@ -33,69 +33,6 @@ fn ground_with_tower() -> PointCloud {
         points.push(Point3::new(0.0, 0.0, step as f64));
     }
     PointCloud::from_points(points)
-}
-
-// ── ground filter ─────────────────────────────────────────────────────────
-
-#[test]
-fn ground_filter_marks_the_flat_surface_and_not_the_tower() {
-    let mut cloud = ground_with_tower();
-    ground_filter_simple(&mut cloud, 2.0, 0.5);
-
-    let ground = cloud
-        .points()
-        .iter()
-        .filter(|p| p.classification == Classification::Ground)
-        .count();
-    assert_eq!(ground, 100, "every flat point and none of the tower");
-
-    for p in cloud.points().iter().filter(|p| p.z > 0.5) {
-        assert_ne!(
-            p.classification,
-            Classification::Ground,
-            "point at z={} was called ground",
-            p.z
-        );
-    }
-}
-
-#[test]
-fn ground_filter_threshold_controls_how_much_is_ground() {
-    let counts: Vec<usize> = [0.5, 2.5, 100.0]
-        .iter()
-        .map(|threshold| {
-            let mut cloud = ground_with_tower();
-            ground_filter_simple(&mut cloud, 2.0, *threshold);
-            cloud
-                .points()
-                .iter()
-                .filter(|p| p.classification == Classification::Ground)
-                .count()
-        })
-        .collect();
-
-    assert!(
-        counts[0] < counts[1] && counts[1] < counts[2],
-        "a larger threshold must not shrink the ground set: {counts:?}"
-    );
-    assert_eq!(counts[2], 105, "a huge threshold takes everything");
-}
-
-#[test]
-fn ground_filter_keeps_the_point_count_and_positions() {
-    let mut cloud = ground_with_tower();
-    let before = position_set(&cloud);
-    ground_filter_simple(&mut cloud, 2.0, 0.5);
-
-    assert_eq!(cloud.len(), 105, "classification must not drop points");
-    assert_eq!(position_set(&cloud), before, "positions must not move");
-}
-
-#[test]
-fn ground_filter_on_a_single_point_marks_it_ground() {
-    let mut cloud = PointCloud::from_points(vec![Point3::new(5.0, 5.0, 12.0)]);
-    ground_filter_simple(&mut cloud, 1.0, 0.1);
-    assert_eq!(cloud.points()[0].classification, Classification::Ground);
 }
 
 // ── voxel thinning ────────────────────────────────────────────────────────
@@ -176,52 +113,6 @@ fn thin_voxel_separates_points_that_differ_only_in_z() {
         Point3::new(1.0, 1.0, 15.0),
     ]);
     assert_eq!(thin_voxel(&cloud, 2.0).len(), 2);
-}
-
-// ── random thinning ───────────────────────────────────────────────────────
-
-#[test]
-fn thin_random_is_reproducible() {
-    let cloud = ground_with_tower();
-    let first: Vec<Point3> = thin_random(&cloud, 0.3).points().to_vec();
-    for _ in 0..5 {
-        assert_eq!(thin_random(&cloud, 0.3).points(), first.as_slice());
-    }
-}
-
-#[test]
-fn thin_random_keeps_the_requested_fraction() {
-    // regression: an integer stride used to round every fraction over a half up
-    // to the whole cloud, so 0.6 and 0.9 both kept 100% of the points
-    let cloud = ground_with_tower();
-    let n = cloud.len();
-    for fraction in [0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9] {
-        let kept = thin_random(&cloud, fraction).len();
-        let expected = (n as f64 * fraction).round() as usize;
-        assert_eq!(kept, expected, "asked for {fraction} of {n}");
-        assert!(kept < n, "fraction {fraction} must drop something");
-    }
-}
-
-#[test]
-fn thin_random_clamps_a_fraction_above_one() {
-    let cloud = ground_with_tower();
-    assert_eq!(thin_random(&cloud, 5.0).len(), cloud.len());
-}
-
-#[test]
-fn thin_random_with_a_negative_fraction_keeps_nothing() {
-    let cloud = ground_with_tower();
-    assert!(thin_random(&cloud, -1.0).is_empty());
-}
-
-#[test]
-fn thin_random_returns_points_that_came_from_the_input() {
-    let cloud = ground_with_tower();
-    let original = position_set(&cloud);
-    for key in position_set(&thin_random(&cloud, 0.4)) {
-        assert!(original.contains(&key));
-    }
 }
 
 // ── statistical outlier removal ───────────────────────────────────────────
@@ -361,20 +252,6 @@ fn pmf_separates_the_building_and_the_tree_from_the_flat_ground() {
         .filter(|p| p.classification == Classification::Ground)
         .count();
     assert_eq!(ground, 3500, "every flat point, no roof and no tree");
-
-    // the defect pmf fixes: a 2 unit cell that holds nothing but roof returns has its own
-    // minimum, so the roof reads as ground
-    let mut same_scene = ground_with_building_and_tree();
-    ground_filter_simple(&mut same_scene, 2.0, 0.5);
-    let roof_as_ground = same_scene
-        .points()
-        .iter()
-        .filter(|p| p.z == 6.0 && p.classification == Classification::Ground)
-        .count();
-    assert!(
-        roof_as_ground > 0,
-        "the simple filter was expected to call part of the roof ground"
-    );
 }
 
 #[test]
