@@ -3,11 +3,13 @@ use std::io::{BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use las::point::Format;
-use las::{Builder, Header, PointData, PointDataBuilder, Writer};
+use las::{Builder, Header, PointData, PointDataBuilder, Vlr, Writer};
 
 use crate::Error;
 use crate::filter::PmfParams;
-use crate::io::{LAS_1_4, for_each_batch, kept_header, read_kept_records, write_class};
+use crate::io::{
+    LAS_1_4, for_each_batch, is_extra_bytes_record, kept_header, read_kept_records, write_class,
+};
 use crate::record_fields::{COLOR_BYTES, color_start, copy_all_but_extra_bytes};
 use crate::scan::{BYTES_OF_A_BATCH, GROUND, POINTS_PER_BATCH, Scan, ScanPoint, open, open_file};
 use crate::scan_raster::{LowestHeights, ground_filter_bytes};
@@ -98,9 +100,23 @@ fn write_color(record: &mut [u8], format: &Format, color: [u8; 3]) {
     }
 }
 
-pub(crate) fn laz_header(source: &Path, has_new_colors: bool) -> Result<Header, Error> {
+pub(crate) fn laz_header(
+    source: &Path,
+    has_new_colors: bool,
+    crs_wkt: Option<&str>,
+) -> Result<Header, Error> {
     let mut reader = open_file(source)?;
-    let kept_records = read_kept_records(&mut reader)?;
+    let mut kept_records = read_kept_records(&mut reader)?;
+    if let Some(wkt) = crs_wkt {
+        kept_records.retain(is_extra_bytes_record);
+        kept_records.push(Vlr {
+            user_id: "LASF_Projection".to_string(),
+            record_id: 2112,
+            description: "OGC WKT".to_string(),
+            // LAS ends the text with a zero byte
+            data: format!("{wkt}\0").into_bytes(),
+        });
+    }
     reader.rewind()?;
     let mut builder = Builder::from(kept_header(&Header::new(&mut reader)?, kept_records)?);
     // LAS 1.2 and 1.3 headers count by return for returns 1 to 5 only
@@ -143,6 +159,7 @@ impl ScanCleaning {
         scan: &Scan,
         directory: &Path,
         mut colors_at: Option<ColorsAt<'_>>,
+        crs_wkt: Option<&str>,
     ) -> Result<CleanedScan, Error> {
         let is_stray = self
             .stray_points
@@ -180,7 +197,7 @@ impl ScanCleaning {
                 1 => "scan.laz".to_string(),
                 _ => format!("scan-{number}.laz"),
             };
-            let header = laz_header(source, colors_at.is_some())?;
+            let header = laz_header(source, colors_at.is_some(), crs_wkt)?;
             let output_format = *header.point_format();
             let mut kept = PointDataBuilder::new().for_header(&header).build();
             let mut output = OutputFile::create(directory.join(name), header)?;

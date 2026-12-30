@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use las::point::{Classification, Format, ScanDirection};
 use las::{Builder, Color, GpsTimeType, Point, Reader, Transform, Vector, Vlr, Writer};
-use nubis_core::{Error, KeptSide, MetresPerUnit, Outline, Scan, ScanCut};
+use nubis_core::{Error, KeptSide, MetresPerUnit, Outline, Scan, ScanCleaning, ScanCut};
 
 const METRES: MetresPerUnit = MetresPerUnit {
     horizontal: 1.0,
@@ -155,6 +155,7 @@ fn each_point_is_on_one_side_of_an_outline_with_a_hole_and_an_overlap() {
                     outline_in_file_coordinates: outline,
                     kept,
                 }),
+                None,
             )
             .unwrap();
         let points = points_of(&file);
@@ -196,7 +197,7 @@ fn a_cut_without_points_leaves_no_file() {
         outline_in_file_coordinates: Outline::new(&[vec![square(2.2, 2.2, 0.5)]]).unwrap(),
         kept: KeptSide::Inside,
     };
-    let refusal = scan.write_as_one_laz(&file, Some(&cut)).unwrap_err();
+    let refusal = scan.write_as_one_laz(&file, Some(&cut), None).unwrap_err();
     assert!(matches!(refusal, Error::EmptyCloud));
     assert!(!file.exists());
 }
@@ -214,7 +215,7 @@ fn a_scan_that_ends_too_early_leaves_no_file() {
     to_shorten.set_len(bytes - 1000).unwrap();
     let file = directory.path().join("joined.laz");
     let scan = Scan::open(&[whole, cut_off], METRES).unwrap();
-    assert!(scan.write_as_one_laz(&file, None).is_err());
+    assert!(scan.write_as_one_laz(&file, None, None).is_err());
     assert!(!file.exists());
 }
 
@@ -279,7 +280,7 @@ fn joined_scans_keep_every_attribute_of_every_point() {
     ];
     let scan = Scan::open(&files, METRES).unwrap();
     let file = directory.path().join("joined.laz");
-    assert_eq!(scan.write_as_one_laz(&file, None).unwrap(), 2);
+    assert_eq!(scan.write_as_one_laz(&file, None, None).unwrap(), 2);
 
     let header = Reader::from_path(&file).unwrap().header().clone();
     assert_eq!(header.point_format().to_u8().unwrap() & 0b11_1111, 8);
@@ -332,7 +333,7 @@ fn scans_far_apart_get_a_coarser_scale() {
     ];
     let file = directory.path().join("joined.laz");
     let scan = Scan::open(&files, METRES).unwrap();
-    scan.write_as_one_laz(&file, None).unwrap();
+    scan.write_as_one_laz(&file, None, None).unwrap();
     let joined = points_of(&file);
     assert!((joined[0].x - 500.123).abs() < 1e-6);
     assert!((joined[1].x - 900_000.12).abs() < 1e-6);
@@ -361,10 +362,23 @@ fn a_joined_scan_has_the_system_that_its_format_takes() {
     let new = Source::default().write(&directory.path().join("new.las"), vec![at(3.0, 4.0)]);
     let file = directory.path().join("joined.laz");
     let scan = Scan::open(&[old, new], METRES).unwrap();
-    scan.write_as_one_laz(&file, None).unwrap();
+    scan.write_as_one_laz(&file, None, None).unwrap();
     let header = Reader::from_path(&file).unwrap().header().clone();
     assert_eq!(header.get_wkt_crs_bytes(), Some(WKT.as_bytes()));
     assert!(header.has_wkt_crs());
+
+    const GIVEN: &str = r#"LOCAL_CS["given"]"#;
+    let cleaned = ScanCleaning::default()
+        .write(&scan, directory.path(), None, Some(GIVEN))
+        .unwrap();
+    scan.write_as_one_laz(&file, None, Some(GIVEN)).unwrap();
+    for file in cleaned.files.iter().chain([&file]) {
+        let header = Reader::from_path(file).unwrap().header().clone();
+        let ended_by_zero = format!("{GIVEN}\0");
+        assert_eq!(header.get_wkt_crs_bytes(), Some(ended_by_zero.as_bytes()));
+        assert!(header.has_wkt_crs());
+        assert!(!header.all_vlrs().any(Vlr::is_geotiff_crs));
+    }
 }
 
 #[test]
@@ -374,7 +388,10 @@ fn points_that_two_scans_share_stay_twice_and_unchanged() {
         .map(|name| Source::default().write(&directory.path().join(name), field()));
     let scan = Scan::open(&files, METRES).unwrap();
     let file = directory.path().join("joined.laz");
-    assert_eq!(scan.write_as_one_laz(&file, None).unwrap(), 2 * 21 * 21);
+    assert_eq!(
+        scan.write_as_one_laz(&file, None, None).unwrap(),
+        2 * 21 * 21
+    );
     let one = points_of(&files[0]);
     assert_eq!(points_of(&file), [one.clone(), one].concat());
 }
@@ -396,7 +413,7 @@ fn an_attribute_that_a_scan_does_not_have_is_zero_in_its_points() {
     ];
     let file = directory.path().join("joined.laz");
     let scan = Scan::open(&files, METRES).unwrap();
-    scan.write_as_one_laz(&file, None).unwrap();
+    scan.write_as_one_laz(&file, None, None).unwrap();
     let extra: Vec<Vec<u8>> = points_of(&file)
         .into_iter()
         .map(|point| point.extra_bytes)
@@ -423,7 +440,7 @@ fn scans_whose_values_cannot_be_in_one_file_are_refused() {
         let file = directory.path().join("joined.laz");
         let refusal = Scan::open(&files, METRES)
             .unwrap()
-            .write_as_one_laz(&file, None)
+            .write_as_one_laz(&file, None, None)
             .unwrap_err();
         assert!(!file.exists());
         refusal.to_string()
@@ -483,7 +500,7 @@ fn overlap_points_of_an_old_format_have_the_overlap_flag_after_a_join() {
     assert_eq!(class_in_the_file(&files[0]).0, 12);
     let file = directory.path().join("joined.laz");
     let scan = Scan::open(&files, METRES).unwrap();
-    scan.write_as_one_laz(&file, None).unwrap();
+    scan.write_as_one_laz(&file, None, None).unwrap();
     assert_eq!(class_in_the_file(&file), (1, OVERLAP_FLAG));
 }
 
@@ -512,7 +529,7 @@ fn scans_in_feet_far_from_the_origin_keep_the_finest_scale() {
     ];
     let file = directory.path().join("joined.laz");
     let scan = Scan::open(&files, FEET).unwrap();
-    scan.write_as_one_laz(&file, None).unwrap();
+    scan.write_as_one_laz(&file, None, None).unwrap();
     let header = Reader::from_path(&file).unwrap().header().clone();
     assert_eq!(header.transforms().x.scale, 0.00025);
     for (joined, source) in points_of(&file).iter().zip(&points) {

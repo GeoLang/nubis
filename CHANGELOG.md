@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- 2026-12-30: `ScanCleaning::write` and `Scan::write_as_one_laz` take a CRS as WKT, which replaces the one of
+  the source files.
 - 2026-12-30: `Scan::write_as_one_laz` joins the files of a scan into one LAZ file, all points or those
   inside or outside an `Outline` of polygons with holes. Point formats, scales and extra attributes that
   differ are brought together, and overlap points of the old formats get the overlap flag.

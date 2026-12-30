@@ -174,7 +174,7 @@ fn a_cleaned_scan_has_its_ground_class_and_no_stray_point() {
         ground: Some(PmfParams::default()),
         ..ScanCleaning::default()
     };
-    let cleaned = cleaning.write(&scan, directory.path(), None).unwrap();
+    let cleaned = cleaning.write(&scan, directory.path(), None, None).unwrap();
     assert_eq!(cleaned.files, [directory.path().join("scan.laz")]);
     assert_eq!(cleaned.stray_points, Some(2));
     assert_eq!(cleaned.points_read, count);
@@ -211,7 +211,7 @@ fn several_files_are_thinned_and_filtered_as_one_scan() {
         spacing: Some(1.0),
         ..ScanCleaning::default()
     };
-    let cleaned = cleaning.write(&scan, directory.path(), None).unwrap();
+    let cleaned = cleaning.write(&scan, directory.path(), None, None).unwrap();
     // the third file has nothing left
     assert_eq!(
         cleaned.files,
@@ -230,7 +230,7 @@ fn several_files_are_thinned_and_filtered_as_one_scan() {
         kept_classes: vec![9],
         ..ScanCleaning::default()
     };
-    assert!(nothing.write(&scan, directory.path(), None).is_err());
+    assert!(nothing.write(&scan, directory.path(), None, None).is_err());
 }
 
 #[test]
@@ -271,7 +271,7 @@ fn a_scan_without_colors_gets_them_where_the_photo_has_them() {
         Ok(vec![Some([255, 0, 1]), None])
     };
     let cleaned = ScanCleaning::default()
-        .write(&scan, directory.path(), Some(&mut colors))
+        .write(&scan, directory.path(), Some(&mut colors), None)
         .unwrap();
     assert_eq!(cleaned.colored_points, Some(1));
     // in the feet of the file

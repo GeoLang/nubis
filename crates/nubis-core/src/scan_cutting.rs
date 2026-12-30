@@ -94,7 +94,12 @@ impl Scan {
         2 * BYTES_OF_A_BATCH + cut.map_or(0, |cut| cut.outline_in_file_coordinates.bytes())
     }
 
-    pub fn write_as_one_laz(&self, file: &Path, cut: Option<&ScanCut>) -> Result<u64, Error> {
+    pub fn write_as_one_laz(
+        &self,
+        file: &Path,
+        cut: Option<&ScanCut>,
+        crs_wkt: Option<&str>,
+    ) -> Result<u64, Error> {
         let sources = self
             .files()
             .iter()
@@ -104,8 +109,8 @@ impl Scan {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
-                let header =
-                    laz_header(source, false).map_err(|error| with_file_name(&file_name, error))?;
+                let header = laz_header(source, false, crs_wkt)
+                    .map_err(|error| with_file_name(&file_name, error))?;
                 Ok(NamedHeader { file_name, header })
             })
             .collect::<Result<Vec<_>, Error>>()?;
