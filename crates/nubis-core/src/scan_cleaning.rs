@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Seek, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use las::point::Format;
@@ -8,7 +8,7 @@ use las::{Builder, Header, PointData, PointDataBuilder, Writer};
 use crate::Error;
 use crate::filter::PmfParams;
 use crate::io::{LAS_1_4, for_each_batch, kept_header, read_kept_records, write_class};
-use crate::scan::{BYTES_OF_A_BATCH, GROUND, POINTS_PER_BATCH, Scan, ScanPoint, open};
+use crate::scan::{BYTES_OF_A_BATCH, GROUND, POINTS_PER_BATCH, Scan, ScanPoint, open, open_file};
 use crate::scan_raster::{LowestHeights, ground_filter_bytes};
 use crate::stray_points::{self, IndexedPoint, stray_points};
 use crate::voxels::OccupiedVoxels;
@@ -112,7 +112,7 @@ fn write_color(record: &mut [u8], format: &Format, color: [u8; 3]) {
 }
 
 fn laz_header(source: &Path, has_new_colors: bool) -> Result<Header, Error> {
-    let mut reader = BufReader::new(File::open(source)?);
+    let mut reader = open_file(source)?;
     let kept_records = read_kept_records(&mut reader)?;
     reader.rewind()?;
     let mut builder = Builder::from(kept_header(&Header::new(&mut reader)?, kept_records)?);

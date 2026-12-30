@@ -624,6 +624,30 @@ fn a_crs_in_the_second_extended_record_is_kept() {
 }
 
 #[test]
+fn an_extended_record_that_ends_after_the_file_is_refused() {
+    let mut source = las_with_full_records(6, 30, 2);
+    let start = source.len() as u64;
+    source[235..243].copy_from_slice(&start.to_le_bytes());
+    source[243..247].copy_from_slice(&2u32.to_le_bytes());
+    let mut records = [0u8; 120];
+    let mut reason = |claimed_bytes: u64| {
+        records[80..88].copy_from_slice(&claimed_bytes.to_le_bytes());
+        let file = [source.as_slice(), &records].concat();
+        read_las(Cursor::new(file))
+            .err()
+            .map(|error| error.to_string())
+    };
+    assert_eq!(reason(0), None);
+    for claimed_bytes in [1, 70 << 40, u64::MAX] {
+        let reason = reason(claimed_bytes).unwrap();
+        assert!(
+            reason.contains("extended record 2 goes past the end"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
 fn a_file_with_waveform_packets_is_refused_for_editing() {
     let mut source = las_with_full_records(1, 57 - EXTRA_BYTES, 1);
     source[25] = 3;

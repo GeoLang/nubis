@@ -8,6 +8,34 @@ use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 const LAS_1_2: Version = Version { major: 1, minor: 2 };
 pub(crate) const LAS_1_4: Version = Version { major: 1, minor: 4 };
 
+pub(crate) fn with_checked_records<R: Read + Seek>(mut file: R) -> Result<R, Error> {
+    const RECORD_HEADER_BYTES: u64 = 60;
+    const LENGTH_START: u64 = 20;
+    let file_bytes = file.seek(SeekFrom::End(0))?;
+    file.rewind()?;
+    if let Some(extended) = raw::Header::read_from(&mut file)?.evlr {
+        let mut start = extended.start_of_first_evlr;
+        for number in 1..=extended.number_of_evlrs {
+            let mut length = [0; 8];
+            if start.saturating_add(RECORD_HEADER_BYTES) <= file_bytes {
+                file.seek(SeekFrom::Start(start + LENGTH_START))?;
+                file.read_exact(&mut length)?;
+            }
+            start = start
+                .saturating_add(RECORD_HEADER_BYTES)
+                .saturating_add(u64::from_le_bytes(length));
+            // las::raw::Vlr::read_from takes memory for the claimed length before it reads the record
+            if start > file_bytes {
+                return Err(Error::InvalidParameter(format!(
+                    "extended record {number} goes past the end of the file, so the file is cut off or damaged"
+                )));
+            }
+        }
+    }
+    file.rewind()?;
+    Ok(file)
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct LasRecords {
     header: Header,
@@ -39,11 +67,18 @@ impl LasRecords {
 
 const POINTS_PER_BATCH: u64 = 65_536;
 
+pub(crate) fn most_points_at_once(header: &Header) -> u64 {
+    // LAS points have up to 65 535 bytes, and LAZ stores a million equal ones in a small file
+    const MOST_BYTES: u64 = 80 << 20;
+    MOST_BYTES / u64::from(header.point_format().len())
+}
+
 pub(crate) fn for_each_batch(
     reader: &mut Reader,
     points_per_batch: u64,
     mut visit: impl FnMut(&PointData) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    let points_per_batch = points_per_batch.min(most_points_at_once(reader.header()));
     let mut batch = reader.read_points(points_per_batch)?;
     while !batch.is_empty() {
         visit(&batch)?;
@@ -70,7 +105,8 @@ fn append_points(points: &mut Vec<Point3>, batch: &PointData) {
 
 pub fn read_las<R: Read + Seek + Send + Sync + 'static>(reader: R) -> Result<PointCloud, Error> {
     let mut points = Vec::new();
-    for_each_batch(&mut Reader::new(reader)?, POINTS_PER_BATCH, |batch| {
+    let mut reader = Reader::new(with_checked_records(reader)?)?;
+    for_each_batch(&mut reader, POINTS_PER_BATCH, |batch| {
         append_points(&mut points, batch);
         Ok(())
     })?;
@@ -78,8 +114,9 @@ pub fn read_las<R: Read + Seek + Send + Sync + 'static>(reader: R) -> Result<Poi
 }
 
 pub fn read_las_with_records<R: Read + Seek + Send + Sync + 'static>(
-    mut reader: R,
+    reader: R,
 ) -> Result<PointCloud, Error> {
+    let mut reader = with_checked_records(reader)?;
     let kept_records = read_kept_records(&mut reader)?;
     reader.rewind()?;
     let mut reader = Reader::new(reader)?;

@@ -29,6 +29,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- 2026-12-30: a LAS or LAZ file with an extended record that goes past the end of the file is refused.
+  A small file could take all memory before.
 - 2026-12-23: a CRS in an extended record of a LAS 1.4 file is kept.
 - 2026-12-23: points with no source file are written as return 1 of 1. The byte said 1 of 2.
 - 2026-12-23: a `nearest` count that gives over 20 million pairs is refused before the

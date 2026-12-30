@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use las::{Header, PointData, Reader};
 
 use crate::Error;
-use crate::io::for_each_batch;
+use crate::io::{for_each_batch, most_points_at_once, with_checked_records};
 
 pub const GROUND: u8 = 2;
 const LOW_NOISE: u8 = 7;
@@ -50,8 +50,12 @@ pub struct Scan {
     pub(crate) high: [f64; 3],
 }
 
+pub(crate) fn open_file(file: &Path) -> Result<BufReader<File>, Error> {
+    with_checked_records(BufReader::new(File::open(file)?))
+}
+
 pub(crate) fn open(file: &Path) -> Result<Reader, Error> {
-    Ok(Reader::new(BufReader::new(File::open(file)?))?)
+    Ok(Reader::new(open_file(file)?)?)
 }
 
 impl Scan {
@@ -64,7 +68,7 @@ impl Scan {
             high: [f64::NEG_INFINITY; 3],
         };
         for file in files {
-            let header = Header::new(BufReader::new(File::open(file)?))?;
+            let header = Header::new(open_file(file)?)?;
             if header.number_of_points() == 0 {
                 continue;
             }
@@ -130,7 +134,9 @@ impl Scan {
     // false for a scan whose ground points come later
     pub fn starts_with_ground_points(&self) -> Result<bool, Error> {
         const POINTS_READ: u64 = 50_000;
-        let batch = open(&self.files[0])?.read_points(POINTS_READ)?;
+        let mut reader = open(&self.files[0])?;
+        let points_read = POINTS_READ.min(most_points_at_once(reader.header()));
+        let batch = reader.read_points(points_read)?;
         Ok(batch.classification().any(|class| class == GROUND))
     }
 
