@@ -24,7 +24,6 @@ Statistics a user can reach:
 | Zonal statistics and time series of raster pixels | `geoplumb-server/src/zonal.rs` | `POST /zonal/{layer}` and `/zonal/{layer}/series` |
 | Zonal statistics in the browser | `terrano-core/src/zonal.rs` through `terrano-wasm` | ViewTopia's raster panel |
 | DBSCAN and k-means of points | geolang `cluster_points` | The chat |
-| Nearest neighbour index, mean centre, DBSCAN, k-means and kernel density | geolang `run_qgis_algorithm`, from the list in `qgis_session.py` | The chat |
 | Count, sum and mean per grid cell | ViewTopia `spatialStats.ts` | The Statistics panel and the chat |
 | K-means and ISODATA of raster bands | ViewTopia `raster-classification/classify.ts` | The raster classification plugin |
 | Clusters of moving entities | ViewTopia `spacetime/analysis/clustering.ts` | The space-time panel |
