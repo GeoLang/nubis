@@ -158,7 +158,11 @@ pub(crate) fn kept_header(source: &Header, kept_records: Vec<Vlr>) -> Result<Hea
     Ok(builder.into_header()?)
 }
 
-const EXTRA_BYTES_RECORD_ID: u16 = 4;
+pub(crate) const EXTRA_BYTES_RECORD_ID: u16 = 4;
+
+pub(crate) fn is_extra_bytes_record(record: &Vlr) -> bool {
+    record.user_id == "LASF_Spec" && record.record_id == EXTRA_BYTES_RECORD_ID
+}
 
 pub(crate) fn read_kept_records<R: Read + Seek>(reader: &mut R) -> Result<Vec<Vlr>, Error> {
     let header = Header::new(&mut *reader)?;
@@ -173,10 +177,7 @@ pub(crate) fn read_kept_records<R: Read + Seek>(reader: &mut R) -> Result<Vec<Vl
         }
     }
 
-    records.retain(|record| {
-        record.user_id == "LASF_Projection"
-            || (record.user_id == "LASF_Spec" && record.record_id == EXTRA_BYTES_RECORD_ID)
-    });
+    records.retain(|record| record.user_id == "LASF_Projection" || is_extra_bytes_record(record));
     Ok(records)
 }
 

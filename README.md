@@ -17,7 +17,7 @@ Point cloud processing engine for the GeoLang GIS stack.
 - **IDW interpolation**: inverse distance weighting onto a grid. `idw_interpolation` grids the cloud bounds. `idw_window` grids a caller-supplied `GridWindow` for tiled output and bins points at the search radius, so each node only scans nearby points
 - **Spline with tension**: `spline_with_tension` lays a regularized spline with tension through the points onto a `GridWindow`, the method of GRASS's `v.surf.rst`. `SplineSettings` has the `tension` and the `smoothing`. Every node gets a value, and at `smoothing` 0 the surface passes through the points. It is solved in segments, each from its nearest points and a thinned set of the points further away
 - **Statistical outlier removal**: `statistical_outlier_removal` drops points whose mean distance to their k nearest neighbours is more than a multiple of the standard deviation above the average
-- **Large scans**: `Scan` reads LAS and LAZ files in pieces, on all cores. `ScanRaster` makes a terrain model, a surface model or a statistic of the heights per cell, also above ground. `ScanCleaning` writes a new LAZ file without stray points, with the ground class, fewer classes, fewer points or new colors. Both give their memory before they run
+- **Large scans**: `Scan` reads LAS and LAZ files in pieces, on all cores. `ScanRaster` makes a terrain model, a surface model or a statistic of the heights per cell, also above ground. `ScanCleaning` writes a new LAZ file without stray points, with the ground class, fewer classes, fewer points or new colors. `Scan::write_as_one_laz` joins the files of a scan into one LAZ file, all points or those inside or outside an `Outline` of polygons with holes. All give their memory before they run
 - **Geostatistics**: empirical variograms, spherical, exponential and gaussian models with a weighted least squares fit for each (`VariogramModel::fit_spherical`, `fit_exponential`, `fit_gaussian`), ordinary kriging onto a grid. See [Variogram models](#variogram-models)
 - **Feature statistics**: `nubis-statistics` fits ordinary least squares and geographically weighted regression (GWR), and computes Moran's I, local Moran's I (LISA) and Getis-Ord Gi* over a table of features. See [Feature statistics](#feature-statistics)
 
@@ -112,6 +112,9 @@ Limits worth knowing:
 - Point formats 4, 5, 9 and 10 can be read, for `info` or gridding, but a command that writes
   LAS or LAZ refuses them, since the waveform packets are not copied.
 - Variable length records other than the CRS and the extra bytes descriptions are not copied.
+- A file with an extended record that goes past the end of the file is refused.
+- Points of class 12, overlap, in the formats 0 to 5 get class 1 and the overlap flag when `Scan::write_as_one_laz` joins
+  them into a format from 6 on.
 - `write_las` and `write_laz` build the whole file in memory.
 
 ## Variogram models

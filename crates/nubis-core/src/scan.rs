@@ -123,6 +123,15 @@ impl Scan {
         [self.low, self.high]
     }
 
+    pub(crate) fn extent_in_the_files(&self) -> [[f64; 3]; 2] {
+        let MetresPerUnit {
+            horizontal,
+            vertical,
+        } = self.metres_per_unit;
+        self.extent()
+            .map(|[x, y, z]| [x / horizontal, y / horizontal, z / vertical])
+    }
+
     fn in_metres(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         let MetresPerUnit {
             horizontal,

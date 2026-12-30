@@ -8,6 +8,7 @@ use las::{Builder, Header, PointData, PointDataBuilder, Writer};
 use crate::Error;
 use crate::filter::PmfParams;
 use crate::io::{LAS_1_4, for_each_batch, kept_header, read_kept_records, write_class};
+use crate::record_fields::{COLOR_BYTES, color_start, copy_all_but_extra_bytes};
 use crate::scan::{BYTES_OF_A_BATCH, GROUND, POINTS_PER_BATCH, Scan, ScanPoint, open, open_file};
 use crate::scan_raster::{LowestHeights, ground_filter_bytes};
 use crate::stray_points::{self, IndexedPoint, stray_points};
@@ -44,28 +45,35 @@ pub struct CleanedScan {
     pub colored_points: Option<u64>,
 }
 
-struct OutputFile {
+pub(crate) struct OutputFile {
     path: PathBuf,
     writer: Writer<BufWriter<File>>,
-    points: u64,
+    pub(crate) points: u64,
 }
 
 impl OutputFile {
-    fn create(path: PathBuf, header: Header) -> Result<Self, Error> {
+    pub(crate) fn create(path: PathBuf, header: Header) -> Result<Self, Error> {
         let file = BufWriter::new(File::create(&path)?);
+        let writer = match Writer::new(file, header) {
+            Ok(writer) => writer,
+            Err(error) => {
+                std::fs::remove_file(&path)?;
+                return Err(error.into());
+            }
+        };
         Ok(Self {
             path,
-            writer: Writer::new(file, header)?,
+            writer,
             points: 0,
         })
     }
 
-    fn write(&mut self, points: &PointData) -> Result<(), Error> {
+    pub(crate) fn write(&mut self, points: &PointData) -> Result<(), Error> {
         self.points += points.len() as u64;
         Ok(self.writer.write_points(points)?)
     }
 
-    fn finish(self) -> Result<Option<PathBuf>, Error> {
+    pub(crate) fn finish(self) -> Result<Option<PathBuf>, Error> {
         self.writer.into_inner()?.flush()?;
         if self.points == 0 {
             std::fs::remove_file(&self.path)?;
@@ -81,27 +89,6 @@ struct ChosenRecord<'a> {
     place: [f64; 2],
 }
 
-const COLOR_BYTES: usize = 6;
-
-fn color_start(format: &Format) -> usize {
-    match (format.is_extended, format.has_gps_time) {
-        (true, _) => 30,
-        (false, true) => 28,
-        (false, false) => 20,
-    }
-}
-
-fn copy_record(source: &[u8], source_format: &Format, output: &mut [u8], output_format: &Format) {
-    if source_format.has_color == output_format.has_color {
-        output.copy_from_slice(source);
-        return;
-    }
-    let start = color_start(source_format);
-    output[..start].copy_from_slice(&source[..start]);
-    output[start..start + COLOR_BYTES].fill(0);
-    output[start + COLOR_BYTES..].copy_from_slice(&source[start..]);
-}
-
 fn write_color(record: &mut [u8], format: &Format, color: [u8; 3]) {
     // LAS colors have 16 bits, and 257 times 255 is the highest value
     let channels = color.map(|channel| u16::from(channel) * 257);
@@ -111,7 +98,7 @@ fn write_color(record: &mut [u8], format: &Format, color: [u8; 3]) {
     }
 }
 
-fn laz_header(source: &Path, has_new_colors: bool) -> Result<Header, Error> {
+pub(crate) fn laz_header(source: &Path, has_new_colors: bool) -> Result<Header, Error> {
     let mut reader = open_file(source)?;
     let kept_records = read_kept_records(&mut reader)?;
     reader.rewind()?;
@@ -222,7 +209,10 @@ impl ScanCleaning {
                 let bytes = kept.resize_for(chosen.len());
                 let output_bytes = usize::from(output_format.len());
                 for (output, chosen) in bytes.chunks_exact_mut(output_bytes).zip(&chosen) {
-                    copy_record(chosen.record, batch.format(), output, &output_format);
+                    copy_all_but_extra_bytes(chosen.record, batch.format(), output, &output_format);
+                    let extra_bytes = usize::from(output_format.extra_bytes);
+                    output[output_bytes - extra_bytes..]
+                        .copy_from_slice(&chosen.record[batch.record_len() - extra_bytes..]);
                     write_class(output, chosen.class, output_format.is_extended);
                     ground_points += u64::from(chosen.class == GROUND);
                 }
