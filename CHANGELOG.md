@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- 2026-12-31: `nubis-surfaces` makes a grid from measured points by kriging, the variance of kriging, inverse distance or
+  the spline, with leave-one-out errors and the variogram. The code was in tiletopia. `nubis-surfaces-wasm` is the same
+  for the browser. `spline_with_tension` runs on rayon, so it works where there are no threads.
 - 2026-12-30: `ScanCleaning::write` and `Scan::write_as_one_laz` take a CRS as WKT, which replaces the one of
   the source files.
 - 2026-12-30: `Scan::write_as_one_laz` joins the files of a scan into one LAZ file, all points or those

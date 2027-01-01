@@ -19,6 +19,7 @@ Point cloud processing engine for the GeoLang GIS stack.
 - **Statistical outlier removal**: `statistical_outlier_removal` drops points whose mean distance to their k nearest neighbours is more than a multiple of the standard deviation above the average
 - **Large scans**: `Scan` reads LAS and LAZ files in pieces, on all cores. `ScanRaster` makes a terrain model, a surface model or a statistic of the heights per cell, also above ground. `ScanCleaning` writes a new LAZ file without stray points, with the ground class, fewer classes, fewer points or new colors. `Scan::write_as_one_laz` joins the files of a scan into one LAZ file, all points or those inside or outside an `Outline` of polygons with holes. Both LAZ writers take a CRS as WKT for files that name none. All give their memory before they run
 - **Geostatistics**: empirical variograms, spherical, exponential and gaussian models with a weighted least squares fit for each (`VariogramModel::fit_spherical`, `fit_exponential`, `fit_gaussian`), ordinary kriging onto a grid. See [Variogram models](#variogram-models)
+- **Surfaces from points**: `nubis-surfaces` turns measured points into a grid by kriging, the variance of kriging, inverse distance or the spline, with the leave-one-out error of the points. See [Surfaces from points](#surfaces-from-points)
 - **Feature statistics**: `nubis-statistics` fits ordinary least squares and geographically weighted regression (GWR), and computes Moran's I, local Moran's I (LISA) and Getis-Ord Gi* over a table of features. See [Feature statistics](#feature-statistics)
 
 ## Usage
@@ -133,6 +134,26 @@ sill is the partial sill, without the nugget.
 A fit minimizes the squared error weighted by pairs over squared lag, gstat's `fit.method = 7`,
 with a nugget and sill of 0 or more. The range is searched from the shortest lag to 10 times the
 longest. A range beyond the longest lag means the semivariance never levels off in the data.
+
+## Surfaces from points
+
+`Samples::checked` takes `[longitude, latitude, value]` of each point, averages points at the same place and refuses points
+that make no surface, with the reason. The caller converts `Samples::places` to the UTM zone of `Samples::epsg`.
+`Surface::planned` then sets the grid, and `Surface::compute` fills it, rows from north to south:
+
+```rust
+let samples = Samples::checked(&points, Method::Kriging)?;
+let utm_places = to_utm(samples.epsg(), samples.places());
+let surface = Surface::planned(&samples, &utm_places, cell_size, most_cells)?;
+let ComputedSurface { cells, summary } = surface.compute()?;
+```
+
+- Without a cell size the grid has about 500 cells along its longer side, and fewer when that is over `most_cells`. A given
+  cell size with more cells than that is refused with `finest_cell_size`.
+- Kriging takes 10 points or more, the others 3. Its variogram has 15 lags up to a third of the diagonal, and the spherical
+  or the exponential model that fits them better.
+- `summary` is JSON with the lowest, highest and mean value, the leave-one-out error and the variogram.
+- `nubis-surfaces-wasm` exports the same steps to JavaScript as `Samples` and `computeSurface`, on one thread.
 
 ## Feature statistics
 

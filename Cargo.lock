@@ -484,6 +484,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nubis-surfaces"
+version = "0.1.0"
+dependencies = [
+ "nubis-core",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nubis-surfaces-wasm"
+version = "0.1.0"
+dependencies = [
+ "nubis-surfaces",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"

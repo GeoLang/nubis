@@ -2,6 +2,8 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::ops::Range;
 
+use rayon::prelude::*;
+
 use crate::{Error, GridWindow, InterpolatedGrid, Point3, PointCloud};
 
 const SEGMENT_POINTS: usize = 40;
@@ -587,27 +589,11 @@ impl SiteTree {
         &self,
         smoothing: f64,
         function: &'a RadialFunction,
-        threads: usize,
     ) -> Option<Vec<Segment<'a>>> {
-        std::thread::scope(|scope| {
-            let workers: Vec<_> = self
-                .segments
-                .chunks(self.segments.len().div_ceil(threads))
-                .map(|rectangles| {
-                    scope.spawn(move || {
-                        rectangles
-                            .iter()
-                            .map(|&rectangle| self.fitted_segment(rectangle, smoothing, function))
-                            .collect::<Option<Vec<_>>>()
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .map(|worker| worker.join().expect("a segment fit does not panic"))
-                .collect::<Option<Vec<_>>>()
-                .map(|parts| parts.into_iter().flatten().collect())
-        })
+        self.segments
+            .par_iter()
+            .map(|&rectangle| self.fitted_segment(rectangle, smoothing, function))
+            .collect()
     }
 }
 
@@ -669,9 +655,8 @@ pub fn spline_with_tension(
     let SplineSettings { tension, smoothing } = *settings;
     let function = RadialFunction::new(tension, mean_spacing(&bounds, sites.len()));
     let tree = SiteTree::new(sites);
-    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let segments = tree
-        .fitted_segments(smoothing, &function, threads)
+        .fitted_segments(smoothing, &function)
         .ok_or_else(|| {
             Error::InvalidParameter(format!(
                 "a spline with tension {tension} and smoothing {smoothing} is numerically unstable for these points, raise either"
@@ -706,18 +691,9 @@ pub fn spline_with_tension(
         }
     };
     let mut data = vec![0.0; width * height];
-    let rows_per_thread = height.div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        let bands = data.chunks_mut((rows_per_thread * width).max(1));
-        for (band, cells) in bands.enumerate() {
-            let fill_row = &fill_row;
-            scope.spawn(move || {
-                for (row, cells) in cells.chunks_mut(width).enumerate() {
-                    fill_row(band * rows_per_thread + row, cells);
-                }
-            });
-        }
-    });
+    data.par_chunks_mut(width.max(1))
+        .enumerate()
+        .for_each(|(row, cells)| fill_row(row, cells));
     Ok(gridded(data))
 }
 
