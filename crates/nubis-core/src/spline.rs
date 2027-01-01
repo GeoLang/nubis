@@ -490,10 +490,12 @@ impl SiteTree {
             self.add_cell(range.start..range.start + half, rectangle_below),
             self.add_cell(range.start + half..range.end, rectangle_above),
         ];
+        const TIE_SHARE: f64 = 1e-6;
         let center = [0, 1].map(|axis| 0.5 * (bounds.low[axis] + bounds.high[axis]));
         let from_center = |site: u32| squared_distance(self.sites[site as usize].position, center);
         let [below, above] = halves.map(|half| self.cells[half as usize].middle_site);
-        let middle_site = if from_center(above) < from_center(below) {
+        // two sites are equally far from their middle, except for rounding, which differs between platforms
+        let middle_site = if from_center(above) < (1.0 - TIE_SHARE) * from_center(below) {
             above
         } else {
             below
@@ -731,6 +733,16 @@ mod tests {
             .collect()
     }
 
+    fn random_places(count: usize) -> Vec<Point3> {
+        let mut random = random_numbers();
+        (0..count)
+            .map(|_| {
+                [random(1 << 30), random(1 << 30)].map(|share| share as f64 / (1 << 20) as f64)
+            })
+            .map(|[x, y]| Point3::new(x, y, hills(x, y)))
+            .collect()
+    }
+
     fn unit_grid(width: usize, height: usize) -> GridWindow {
         GridWindow {
             origin_x: 0.0,
@@ -791,6 +803,31 @@ mod tests {
             }
         }
         error
+    }
+
+    #[test]
+    fn points_moved_by_a_rounding_error_give_the_same_spline_far_from_them() {
+        let points = random_places(2000);
+        let moved = points
+            .iter()
+            .zip([-1e-10, 2e-10, 0.0, 1e-10, -2e-10].into_iter().cycle())
+            .map(|(point, shift)| Point3::new(point.x + shift, point.y - shift, point.z))
+            .collect();
+        let window = GridWindow {
+            origin_x: -1000.0,
+            origin_y: -1000.0,
+            cell_size: 300.0,
+            ..unit_grid(10, 10)
+        };
+        let [one, other] = [points, moved].map(|points| {
+            let cloud = PointCloud::from_points(points);
+            spline_with_tension(&cloud, &settings(0.1), &window)
+                .unwrap()
+                .data
+        });
+        for (one, other) in one.iter().zip(&other) {
+            assert!((one - other).abs() < 1e-4, "{one} {other}");
+        }
     }
 
     #[test]
