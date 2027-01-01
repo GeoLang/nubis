@@ -59,50 +59,63 @@ impl Samples {
         self.0.places().flatten().collect()
     }
 
-    #[wasm_bindgen(js_name = "computeSurface")]
-    pub fn compute_surface(
+    #[wasm_bindgen(js_name = "planSurface")]
+    pub fn plan_surface(
         &self,
         #[wasm_bindgen(js_name = "utmPlaces")] utm_places: &[f64],
         #[wasm_bindgen(js_name = "cellSize")] cell_size: Option<f64>,
         #[wasm_bindgen(js_name = "mostCells")] most_cells: f64,
-    ) -> Result<ComputedSurface, Refusal> {
+    ) -> Result<Surface, Refusal> {
         let (utm_places, _) = utm_places.as_chunks();
         let surface = nubis_surfaces::Surface::planned(&self.0, utm_places, cell_size, most_cells)?;
-        let computed = surface.compute().map_err(Refusal::because)?;
-        Ok(ComputedSurface {
-            cells: computed.cells,
-            summary: computed.summary.to_string(),
-            columns: surface.columns,
-            rows: surface.rows,
-            cell_size: surface.cell_size,
-            west: surface.west,
-            north: surface.north(),
-        })
+        Ok(Surface(surface))
     }
 }
 
 #[wasm_bindgen]
-pub struct ComputedSurface {
-    cells: Vec<f64>,
-    #[wasm_bindgen(readonly, getter_with_clone)]
-    pub summary: String,
-    #[wasm_bindgen(readonly)]
-    pub columns: usize,
-    #[wasm_bindgen(readonly)]
-    pub rows: usize,
-    #[wasm_bindgen(readonly, js_name = "cellSize")]
-    pub cell_size: f64,
-    #[wasm_bindgen(readonly)]
-    pub west: f64,
-    #[wasm_bindgen(readonly)]
-    pub north: f64,
-}
+pub struct Surface(nubis_surfaces::Surface);
 
 #[wasm_bindgen]
-impl ComputedSurface {
-    #[wasm_bindgen(js_name = "takeCells")]
-    pub fn take_cells(&mut self) -> Vec<f64> {
-        std::mem::take(&mut self.cells)
+impl Surface {
+    #[wasm_bindgen(getter)]
+    pub fn columns(&self) -> usize {
+        self.0.columns
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn rows(&self) -> usize {
+        self.0.rows
+    }
+
+    #[wasm_bindgen(getter, js_name = "cellSize")]
+    pub fn cell_size(&self) -> f64 {
+        self.0.cell_size
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn west(&self) -> f64 {
+        self.0.west
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn north(&self) -> f64 {
+        self.0.north()
+    }
+
+    #[wasm_bindgen(js_name = "computeRows")]
+    pub fn compute_rows(
+        &self,
+        #[wasm_bindgen(js_name = "firstRow")] first_row: usize,
+        #[wasm_bindgen(js_name = "rowCount")] row_count: usize,
+    ) -> Result<Vec<f64>, Refusal> {
+        let rows = first_row..first_row + row_count;
+        self.0.compute_rows(rows).map_err(Refusal::because)
+    }
+
+    // json with the leave-one-out errors and the variogram
+    pub fn checks(&self) -> Result<String, Refusal> {
+        let checks = self.0.checks().map_err(Refusal::because)?;
+        Ok(checks.to_string())
     }
 }
 
@@ -115,20 +128,21 @@ mod tests {
     ];
 
     #[test]
-    fn flat_numbers_become_a_surface_with_its_grid_and_summary() {
+    fn flat_numbers_become_a_surface_with_its_grid_and_checks() {
         let samples = Samples::new(&SQUARE, "inverse_distance").unwrap();
         assert_eq!((samples.count(), samples.epsg()), (4, 32632));
         assert_eq!(samples.places()[2..4], [9.001, 47.0]);
         let corners = [0.0, 0.0, 100.0, 0.0, 0.0, 100.0, 100.0, 100.0];
-        let mut surface = samples.compute_surface(&corners, Some(10.0), 1e6).unwrap();
-        assert_eq!((surface.columns, surface.rows), (10, 10));
-        assert_eq!((surface.west, surface.north), (0.0, 100.0));
-        let cells = surface.take_cells();
+        let surface = samples.plan_surface(&corners, Some(10.0), 1e6).unwrap();
+        assert_eq!((surface.columns(), surface.rows()), (10, 10));
+        assert_eq!((surface.west(), surface.north()), (0.0, 100.0));
+        let cells = surface.compute_rows(0, 10).unwrap();
         // the first row is the northern one
         assert!((cells[0] - 30.0).abs() < 1.0, "{}", cells[0]);
-        let summary: Value = serde_json::from_str(&surface.summary).unwrap();
-        assert_eq!(summary["surface"]["method"], "inverse_distance");
-        assert_eq!(summary["surface"]["points"], 4);
+        assert_eq!(surface.compute_rows(4, 2).unwrap(), cells[40..60]);
+        let checks: Value = serde_json::from_str(&surface.checks().unwrap()).unwrap();
+        assert_eq!(checks["method"], "inverse_distance");
+        assert_eq!(checks["points"], 4);
     }
 
     #[test]
@@ -136,7 +150,7 @@ mod tests {
         let samples = Samples::new(&SQUARE, "spline").unwrap();
         let corners = [0.0, 0.0, 100.0, 0.0, 0.0, 100.0, 100.0, 100.0];
         let refusal = samples
-            .compute_surface(&corners, Some(1.0), 100.0)
+            .plan_surface(&corners, Some(1.0), 100.0)
             .err()
             .unwrap();
         assert_eq!(refusal.finest_cell_size, Some(10.0));

@@ -1,13 +1,14 @@
 mod kriging;
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use nubis_core::{GridWindow, Point3, PointCloud, SplineSettings, idw_window, spline_with_tension};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::kriging::{BATCH, Kriging, Variogram, VariogramSummary};
+use crate::kriging::{BATCH, Kriging, Variogram};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -325,12 +326,12 @@ impl Surface {
         }
     }
 
-    fn fill_rows(&self, fill: impl Fn(usize, &mut [f64]) + Sync) -> Vec<f64> {
-        let mut cells = vec![0.0; self.columns * self.rows];
+    fn fill_rows(&self, rows: Range<usize>, fill: impl Fn(usize, &mut [f64]) + Sync) -> Vec<f64> {
+        let mut cells = vec![0.0; self.columns * rows.len()];
         cells
             .par_chunks_mut(self.columns)
-            .enumerate()
-            .for_each(|(row, cells)| fill(row, cells));
+            .zip(rows)
+            .for_each(|(cells, row)| fill(row, cells));
         cells
     }
 
@@ -341,63 +342,81 @@ impl Surface {
         ]
     }
 
-    fn computed(&self) -> Result<Computed, String> {
+    fn solver(&self) -> Result<Solver, String> {
         let cloud = self.cloud();
         Ok(match self.method {
-            Method::Kriging => {
-                let kriging = Kriging::of(&cloud)?;
-                let cells = self.fill_rows(|row, cells| {
-                    for (column, cell) in cells.iter_mut().enumerate() {
-                        *cell = kriging.estimate(self.place(row, column));
-                    }
-                });
-                Computed::by_kriging(cells, &kriging)
-            }
-            Method::KrigingVariance => {
-                let kriging = Kriging::of(&cloud)?;
-                let cells = self.fill_rows(|row, cells| {
-                    for (batch, cells) in cells.chunks_mut(BATCH).enumerate() {
-                        let places =
-                            std::array::from_fn(|lane| self.place(row, batch * BATCH + lane));
-                        cells.copy_from_slice(&kriging.variances(&places)[..cells.len()]);
-                    }
-                });
-                Computed::by_kriging(cells, &kriging)
-            }
-            Method::InverseDistance => Computed {
-                cells: self.fill_rows(|row, cells| {
-                    cells.copy_from_slice(&inverse_distance(&cloud, &self.window(row, 1)));
-                }),
-                errors: inverse_distance_errors(cloud.points()),
-                variogram: None,
-            },
-            Method::Spline => {
-                let south_to_north = spline(&cloud, &self.window(0, self.rows))?;
-                Computed {
-                    cells: south_to_north
-                        .chunks(self.columns)
-                        .rev()
-                        .flatten()
-                        .copied()
-                        .collect(),
-                    errors: spline_errors(cloud.points())?,
-                    variogram: None,
-                }
-            }
+            Method::Kriging => Solver::Kriging(Kriging::of(&cloud)?),
+            Method::KrigingVariance => Solver::KrigingVariance(Kriging::of(&cloud)?),
+            Method::InverseDistance => Solver::InverseDistance(cloud),
+            Method::Spline => Solver::Spline(cloud),
         })
     }
 
+    fn cells_by(&self, solver: &Solver, rows: Range<usize>) -> Result<Vec<f64>, String> {
+        Ok(match solver {
+            Solver::Kriging(kriging) => self.fill_rows(rows, |row, cells| {
+                for (column, cell) in cells.iter_mut().enumerate() {
+                    *cell = kriging.estimate(self.place(row, column));
+                }
+            }),
+            Solver::KrigingVariance(kriging) => self.fill_rows(rows, |row, cells| {
+                for (batch, cells) in cells.chunks_mut(BATCH).enumerate() {
+                    let places = std::array::from_fn(|lane| self.place(row, batch * BATCH + lane));
+                    cells.copy_from_slice(&kriging.variances(&places)[..cells.len()]);
+                }
+            }),
+            Solver::InverseDistance(cloud) => self.fill_rows(rows, |row, cells| {
+                cells.copy_from_slice(&inverse_distance(cloud, &self.window(row, 1)));
+            }),
+            Solver::Spline(cloud) => spline(cloud, &self.window(rows.start, rows.len()))?
+                .chunks(self.columns)
+                .rev()
+                .flatten()
+                .copied()
+                .collect(),
+        })
+    }
+
+    fn checks_by(&self, solver: &Solver) -> Result<Value, String> {
+        let errors = solver.leave_one_out_errors()?;
+        let variogram = match solver {
+            Solver::Kriging(kriging) | Solver::KrigingVariance(kriging) => {
+                Some(kriging.variogram.summary())
+            }
+            Solver::InverseDistance(_) | Solver::Spline(_) => None,
+        };
+        let checked = errors.len() as f64;
+        Ok(json!({
+            "method": self.method,
+            "points": self.points.len(),
+            "averaged_points": self.averaged_points,
+            "leave_one_out": {
+                "points": errors.len(),
+                "root_mean_square_error":
+                    (errors.iter().map(|error| error * error).sum::<f64>() / checked).sqrt(),
+                "mean_error": errors.iter().sum::<f64>() / checked,
+            },
+            "variogram": variogram,
+        }))
+    }
+
+    // counted from the north, with their cells from north to south
+    pub fn compute_rows(&self, rows: Range<usize>) -> Result<Vec<f64>, String> {
+        self.cells_by(&self.solver()?, rows)
+    }
+
+    // the "surface" of the summary
+    pub fn checks(&self) -> Result<Value, String> {
+        self.checks_by(&self.solver()?)
+    }
+
     pub fn compute(&self) -> Result<ComputedSurface, String> {
-        let Computed {
-            cells,
-            errors,
-            variogram,
-        } = self.computed()?;
+        let solver = self.solver()?;
+        let cells = self.cells_by(&solver, 0..self.rows)?;
         let (lowest, highest, sum) = cells.iter().fold(
             (f64::INFINITY, f64::NEG_INFINITY, 0.0),
             |(lowest, highest, sum), &cell| (cell.min(lowest), cell.max(highest), sum + cell),
         );
-        let checked = errors.len() as f64;
         let summary = json!({
             "kind": "values",
             "bands": [{
@@ -405,18 +424,7 @@ impl Surface {
                 "highest": highest,
                 "mean": sum / cells.len() as f64,
             }],
-            "surface": {
-                "method": self.method,
-                "points": self.points.len(),
-                "averaged_points": self.averaged_points,
-                "leave_one_out": {
-                    "points": errors.len(),
-                    "root_mean_square_error":
-                        (errors.iter().map(|error| error * error).sum::<f64>() / checked).sqrt(),
-                    "mean_error": errors.iter().sum::<f64>() / checked,
-                },
-                "variogram": variogram,
-            },
+            "surface": self.checks_by(&solver)?,
         });
         Ok(ComputedSurface { cells, summary })
     }
@@ -432,20 +440,22 @@ pub struct ComputedSurface {
     pub summary: Value,
 }
 
-struct Computed {
-    // rows from north to south
-    cells: Vec<f64>,
-    errors: Vec<f64>,
-    variogram: Option<VariogramSummary>,
+enum Solver {
+    Kriging(Kriging),
+    KrigingVariance(Kriging),
+    InverseDistance(PointCloud),
+    Spline(PointCloud),
 }
 
-impl Computed {
-    fn by_kriging(cells: Vec<f64>, kriging: &Kriging) -> Computed {
-        Computed {
-            cells,
-            errors: kriging.leave_one_out_errors(),
-            variogram: Some(kriging.variogram.summary()),
-        }
+impl Solver {
+    fn leave_one_out_errors(&self) -> Result<Vec<f64>, String> {
+        Ok(match self {
+            Solver::Kriging(kriging) | Solver::KrigingVariance(kriging) => {
+                kriging.leave_one_out_errors()
+            }
+            Solver::InverseDistance(cloud) => inverse_distance_errors(cloud.points()),
+            Solver::Spline(cloud) => spline_errors(cloud.points())?,
+        })
     }
 }
 
@@ -553,6 +563,25 @@ mod tests {
     }
 
     #[test]
+    fn parts_of_the_rows_have_the_cells_of_the_whole_surface() {
+        for method in [
+            Method::Kriging,
+            Method::KrigingVariance,
+            Method::InverseDistance,
+            Method::Spline,
+        ] {
+            let surface = planned(&slope(60), method, Some(30.0)).unwrap();
+            let whole = surface.compute().unwrap();
+            let parts: Vec<f64> = [0..5, 5..6, 6..surface.rows]
+                .into_iter()
+                .flat_map(|rows| surface.compute_rows(rows).unwrap())
+                .collect();
+            assert_eq!(parts, whole.cells, "{method:?}");
+            assert_eq!(surface.checks().unwrap(), whole.summary["surface"]);
+        }
+    }
+
+    #[test]
     fn the_middle_of_a_square_has_the_mean_of_its_corners_by_inverse_distance() {
         let corners = [
             at(0.0, 0.0, 10.0),
@@ -561,27 +590,29 @@ mod tests {
             at(1000.0, 1000.0, 60.0),
         ];
         let surface = planned(&corners, Method::InverseDistance, Some(20.0)).unwrap();
-        let computed = surface.computed().unwrap();
-        let cell = |row: usize, column: usize| computed.cells[row * surface.columns + column];
+        let cells = surface.compute_rows(0..surface.rows).unwrap();
+        let errors = surface.solver().unwrap().leave_one_out_errors().unwrap();
+        let cell = |row: usize, column: usize| cells[row * surface.columns + column];
         let (middle_row, middle_column) = (surface.rows / 2, surface.columns / 2);
         assert!((cell(middle_row, middle_column) - 30.0).abs() < 1.0);
         // the first row is the northern one
         assert!((cell(0, 0) - 30.0).abs() < 1.0);
         assert!((cell(surface.rows - 1, surface.columns - 1) - 20.0).abs() < 1.0);
         // weights of 2, 2 and 1 for the sides and the diagonal: (2 * 20 + 2 * 30 + 60) / 5 - 10
-        assert!((computed.errors[0] - 22.0).abs() < 0.1);
+        assert!((errors[0] - 22.0).abs() < 0.1);
     }
 
     #[test]
     fn every_method_follows_a_slope_and_reports_a_small_error() {
         for method in [Method::Kriging, Method::Spline, Method::InverseDistance] {
             let surface = planned(&slope(250), method, Some(25.0)).unwrap();
-            let computed = surface.computed().unwrap();
+            let cells = surface.compute_rows(0..surface.rows).unwrap();
+            let errors = surface.solver().unwrap().leave_one_out_errors().unwrap();
             let [[west, _], [south, _]] = bounds(&surface.points);
             let worst = (0..surface.rows * surface.columns)
                 .map(|index| {
                     let [x, y] = surface.place(index / surface.columns, index % surface.columns);
-                    (computed.cells[index] - 100.0 - 0.05 * (x - west) - 0.03 * (y - south)).abs()
+                    (cells[index] - 100.0 - 0.05 * (x - west) - 0.03 * (y - south)).abs()
                 })
                 .fold(0.0, f64::max);
             let most = if method == Method::InverseDistance {
@@ -591,13 +622,9 @@ mod tests {
             };
             assert!(worst < most, "{method:?} {worst}");
             let checked = if method == Method::Spline { 125 } else { 250 };
-            assert_eq!(computed.errors.len(), checked);
-            let mean_square = computed
-                .errors
-                .iter()
-                .map(|error| error * error)
-                .sum::<f64>()
-                / computed.errors.len() as f64;
+            assert_eq!(errors.len(), checked);
+            let mean_square =
+                errors.iter().map(|error| error * error).sum::<f64>() / errors.len() as f64;
             assert!(mean_square.sqrt() < 0.5 * most, "{method:?} {mean_square}");
         }
     }
@@ -608,7 +635,7 @@ mod tests {
         points.retain(|point| (point[0] - 9.0) * METRES_PER_DEGREE_EAST < 500.0);
         points.push(at(1500.0, 500.0, 180.0));
         let surface = planned(&points, Method::KrigingVariance, Some(20.0)).unwrap();
-        let cells = surface.computed().unwrap().cells;
+        let cells = surface.compute_rows(0..surface.rows).unwrap();
         let middle = surface.rows / 2 * surface.columns;
         let (among, between) = (cells[middle + 12], cells[middle + 50]);
         assert!(among > 0.0 && between > 3.0 * among, "{among} {between}");

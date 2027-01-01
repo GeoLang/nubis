@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- 2027-01-01: `Surface::compute_rows` of `nubis-surfaces` computes some of the rows and `Surface::checks` the leave-one-out
+  errors and the variogram, so that several workers can share a surface. In `nubis-surfaces-wasm`, `planSurface` with
+  `computeRows` and `checks` replaces `computeSurface`.
 - 2026-12-31: `spline_with_tension` gives the same result on every platform with more than 600 points. Rounding
   decided which far points it used, so the values far from all points could differ.
 - 2026-12-31: `nubis-surfaces` makes a grid from measured points by kriging, the variance of kriging, inverse distance or
